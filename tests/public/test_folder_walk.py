@@ -111,7 +111,7 @@ def test_once_the_source_times_out_folders_are_listed_slower(
     _slow(monkeypatch, root / "b", times=1)
     monkeypatch.setattr(ingest, "PACE_SECONDS", 7.0)
     waits: list[float] = []
-    monkeypatch.setattr(ingest.time, "sleep", waits.append)
+    monkeypatch.setattr(ingest, "sleep", waits.append)  # this walk only, not every thread
 
     documents_at(root, skipped=[])
 
@@ -123,7 +123,7 @@ def test_a_folder_that_answers_is_listed_without_waiting(
 ) -> None:
     root = _tree(tmp_path / "Box")
     waits: list[float] = []
-    monkeypatch.setattr(ingest.time, "sleep", waits.append)
+    monkeypatch.setattr(ingest, "sleep", waits.append)  # this walk only, not every thread
 
     documents_at(root, skipped=[])
 

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
 from concurrent.futures import wait as first_answered
 from pathlib import Path
+from time import sleep
 
 from graphme.domain.enums import DocumentFormat
 
@@ -151,7 +152,7 @@ def documents_in(
 
     def listed(here: Path) -> list[os.DirEntry[str]]:
         if pace.strained:
-            time.sleep(PACE_SECONDS)
+            sleep(PACE_SECONDS)
         return _listed(here, pace)
 
     def take(entries: list[os.DirEntry[str]], waiting: list[Path]) -> None:
@@ -201,7 +202,7 @@ def documents_in(
     if late and not halted():
         _log.warning("%d folders timed out every try: asked once more in %.0f s", len(late),
                      REST_SECONDS)
-        time.sleep(REST_SECONDS)
+        sleep(REST_SECONDS)
         walk(late, None)
     pace.say()
     return sorted(found, key=lambda p: p.parts)  # Windows' paths compare ignoring case
@@ -236,7 +237,7 @@ def _listed(folder: Path, pace: _Pace) -> list[os.DirEntry[str]]:
             pace.timed_out(folder, wait)
             if wait is None:
                 raise
-            time.sleep(wait)
+            sleep(wait)
             continue
         pace.answered(folder, time.monotonic() - began)
         return listing
