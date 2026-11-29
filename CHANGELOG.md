@@ -5,6 +5,19 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-11-29
+
+### Changed
+
+- In the 3D links map the wheel draws near to what the pointer is on rather than to the middle of
+  the view, and the point the sky turns about follows it there. Picking a document makes it that
+  point and frames it with every document tied to it; letting go leaves the camera where it is.
+- Every document in the 3D links map is the same glowing sphere; only its colour says its kind:
+  red for PDF, blue for DOCX and HWP, green for Excel, purple for PowerPoint, light grey for mail (the 2D map
+  and its legend use the same four).
+- The 3D links map names no document until one is picked; then it and the documents tied to it
+  show the first seven characters of their names.
+
 ## [0.2.5] - 2026-11-29
 
 ### Added

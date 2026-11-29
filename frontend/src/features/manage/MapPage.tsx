@@ -19,8 +19,10 @@ import { FolderDrop } from '../upload/FolderDrop';
 import { PageHeader } from './ManageLayout';
 
 /** A document's colour on the map is its format's, as its icon is everywhere else. */
-const FORMAT_FILL: Record<string, string> = { docx: '#8DB4F0', xlsx: '#8DCC93', pptx: '#F4A58A', pdf: '#F08A8A', hwp: '#8CC8EC', hwpx: '#8CC8EC', eml: '#B7A3E8' };
-const OTHER_FILL = '#F79767';
+// Four colours, one per kind of document: red for PDF, blue for written documents (DOCX, HWP),
+// green for sheets, purple for slides; mail is light grey, anything else a darker grey.
+const FORMAT_FILL: Record<string, string> = { docx: '#5B9CFF', xlsx: '#3FCF7A', pptx: '#A77BFF', pdf: '#FF5C6C', hwp: '#5B9CFF', hwpx: '#5B9CFF', eml: '#D5DAE3' };
+const OTHER_FILL = '#9AA3B5';
 const Space3D = lazy(() => import('../../graph/Space3D'));
 /** Each format's colour in the 3D sky, as on the legend. */
 const PALETTE = { pdf: FORMAT_FILL.pdf, docx: FORMAT_FILL.docx, xlsx: FORMAT_FILL.xlsx, pptx: FORMAT_FILL.pptx, hwp: FORMAT_FILL.hwp, eml: FORMAT_FILL.eml, other: OTHER_FILL };
