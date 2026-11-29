@@ -5,6 +5,33 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-11-30
+
+### Added
+
+- Manage › Keys and model has an Advanced section for subscription accounts: after acknowledging
+  the risk, documents are read on a Claude, ChatGPT or Gemini subscription instead of an API key.
+  It is off by default; the app fetches CLIProxyAPI, runs it on this machine only, and each
+  account is signed in from the page and can be signed out or removed.
+
+### Changed
+
+- Picking a document on the links map, flat or in 3D, colours every document reached from it
+  through links and similarities, and the ties among them, not only the documents next to it.
+- Embedding passages for search, after a build or on its own when another workspace or search
+  model is opened, says how long it has left.
+- The app reads each page's outline once, as `build-graph` does, instead of twice with a third
+  call to choose: a build makes fewer model calls and finishes sooner, with outlines as close to
+  each other as two builds of the same file are. `GRAPHME_HIERARCHY_READINGS=2` brings the
+  second reading back.
+- Pages the app has already read are read again once after this update: a saved page reading
+  is kept by how many readings a page takes, and a page now takes one.
+- A page's picture crops are saved at the same time instead of one after another: a document
+  with many pictures is done sooner.
+- The MCP tools tell an assistant to search several times -- each part of a broad question,
+  other keywords and synonyms, a document number or title -- and to put the results together,
+  so one question reaches more of the documents and more kinds of them.
+
 ## [0.2.7] - 2026-11-29
 
 ### Changed

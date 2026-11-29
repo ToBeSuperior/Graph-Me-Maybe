@@ -79,6 +79,38 @@ def test_an_embedding_takes_the_builds_slot(demo: Demo, tmp_path: Path) -> None:
     assert job.embedded == 3 and rag.embedded == 1
 
 
+def test_an_embedding_says_the_time_left_at_its_pace(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ten of forty passages in ten seconds: thirty seconds left; nothing said before any."""
+    import types
+
+    from graphme.server import corpus_builds
+
+    clock = [100.0]
+    monkeypatch.setattr(corpus_builds, "time", types.SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=corpus_builds.time.sleep))
+    said: list[float | None] = []
+    release = threading.Event()
+
+    class PacedRag:
+        def embed(self, *, on_progress: Any = None) -> int:
+            on_progress(0, 40)
+            said.append(demo.build.remaining)
+            clock[0] = 110.0
+            on_progress(10, 40)
+            said.append(demo.build.remaining)
+            release.wait(5)
+            return 40
+
+    demo.graph._rag = PacedRag()  # type: ignore[assignment]
+    job = demo.start_embed()
+    assert until(lambda: len(said) == 2)
+    release.set()
+    assert until(lambda: job.state == "done")
+    assert said == [None, 30]
+
+
 def test_a_build_embeds_only_when_asked_and_a_key_is_set(demo: Demo, tmp_path: Path) -> None:
     rag = FakeRag()
     rag.release.set()

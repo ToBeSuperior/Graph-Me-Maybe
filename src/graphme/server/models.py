@@ -604,6 +604,32 @@ class Fetching(_Model):
     """Bytes fetched so far, and of how many (0 until the size is known)."""
 
 
+class SubscriptionAccount(_Model):
+    name: str
+    kind: str
+    """`claude`, `chatgpt` or `gemini`."""
+
+
+class Subscription(_Model):
+    accepted: bool
+    """The owner has accepted what subscription accounts mean."""
+    installed: bool
+    fetching: Fetching | None = None
+    running: bool
+    accounts: list[SubscriptionAccount]
+    signing_in: str | None = None
+    """The kind being signed in, when one is."""
+    models: list[str]
+    """What the running program offers; none while it is not running."""
+    error: str | None = None
+    """Why the last install failed, until the next one starts."""
+
+
+class SubscriptionSignIn(_Model):
+    url: str
+    """Where the sign-in continues in a browser."""
+
+
 class SearchModel(_Model):
     name: str
     """`general` or `korean` -- what GRAPHME_EMBEDDING_PROVIDER names it."""

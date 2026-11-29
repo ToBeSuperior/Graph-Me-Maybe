@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frameDistance, namedOnPick, shortName } from './bodies';
+import { frameDistance, neighboursOf, shortName, subgraphOf } from './bodies';
 
 describe('framing a picked document', () => {
   it('stands back far enough to keep every tied document in view', () => {
@@ -22,9 +22,18 @@ describe('names in the 3D map', () => {
     expect(shortName('Memo')).toBe('Memo');
   });
 
-  it('names nothing until a document is picked, then it and what it is tied to', () => {
-    const ties = [{ from: 'a', to: 'b' }, { from: 'c', to: 'a' }, { from: 'd', to: 'e' }];
-    expect(namedOnPick(null, ties)).toEqual(new Set());
-    expect(namedOnPick('a', ties)).toEqual(new Set(['a', 'b', 'c']));
+  it('lights nothing until a document is picked, then every document reached from it', () => {
+    const ties = [{ from: 'a', to: 'b' }, { from: 'c', to: 'a' }, { from: 'b', to: 'f' }, { from: 'g', to: 'f' }, { from: 'd', to: 'e' }];
+    expect(subgraphOf(null, ties)).toEqual(new Set());
+    expect(subgraphOf('a', ties)).toEqual(new Set(['a', 'b', 'c', 'f', 'g']));
+    expect(subgraphOf('e', ties)).toEqual(new Set(['d', 'e']));
+    expect(subgraphOf('h', ties)).toEqual(new Set(['h']));
+  });
+
+  it('names and frames only the picked document and those tied to it directly', () => {
+    const ties = [{ from: 'a', to: 'b' }, { from: 'c', to: 'a' }, { from: 'b', to: 'f' }, { from: 'd', to: 'e' }];
+    expect(neighboursOf(null, ties)).toEqual(new Set());
+    expect(neighboursOf('a', ties)).toEqual(new Set(['a', 'b', 'c']));
+    expect(neighboursOf('h', ties)).toEqual(new Set(['h']));
   });
 });

@@ -23,8 +23,26 @@ export const shortName = (name: string) => {
   return chars.length > SHOWN_CHARS ? `${chars.slice(0, SHOWN_CHARS).join('').trimEnd()}…` : chars.join('');
 };
 
-/** Whose names show: none until a document is picked, then it and every document tied to it. */
-export const namedOnPick = (picked: string | null, ties: { from: string; to: string }[]) =>
+/** What a pick lights: none until a document is picked, then every document reached from it
+ * through ties either way -- the whole part of the map it belongs to, not its neighbours only. */
+export const subgraphOf = (picked: string | null, ties: { from: string; to: string }[]) => {
+  const reached = new Set<string>();
+  if (!picked) return reached;
+  const near = new Map<string, string[]>();
+  const tie = (a: string, b: string) => { const list = near.get(a); if (list) list.push(b); else near.set(a, [b]); };
+  for (const { from, to } of ties) { tie(from, to); tie(to, from); }
+  const next = [picked];
+  for (let id = next.pop(); id !== undefined; id = next.pop()) {
+    if (reached.has(id)) continue;
+    reached.add(id);
+    next.push(...(near.get(id) ?? []));
+  }
+  return reached;
+};
+
+/** Whose names show and what the camera frames: none until a document is picked, then it and
+ * every document tied to it directly -- a whole subgraph can be too large to frame or to name. */
+export const neighboursOf = (picked: string | null, ties: { from: string; to: string }[]) =>
   new Set(picked ? [picked, ...ties.flatMap((t) => (t.from === picked ? [t.to] : t.to === picked ? [t.from] : []))] : []);
 
 type At = { x?: number; y?: number; z?: number };

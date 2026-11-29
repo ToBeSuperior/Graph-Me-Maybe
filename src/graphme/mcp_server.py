@@ -41,8 +41,11 @@ documents it cites. When a question could be answered from the user's or their c
 documents -- a figure, a rule, a decision, what a document says -- search here first, whether or
 not Graph-Me-Maybe is named, and answer from what the tools return, naming the files. Start with
 `search`; read a document's outline (`get_outline`) and a part of it (`read_node`) by the ids
-the answers give. Workspaces are graphs kept apart; each is read only once switched on for MCP
-in the app."""
+the answers give. One search finds what one wording reaches: to find more documents, and more
+kinds of them, search several times -- each part of a broad question on its own, other
+keywords and synonyms, a document number or title, the words of the documents' own language --
+and put the results together by `document_id`. Workspaces are graphs kept apart; each is read
+only once switched on for MCP in the app."""
 
 
 def _cut(text: str, at: int) -> str:
@@ -217,7 +220,9 @@ def build_server(client: httpx.Client) -> FastMCP:
         top_k documents' worth, each with the documents linked to its own (cites, cited_by,
         similar). Use it for any question their files could answer. No answer is written: read
         the passages, then get_outline / read_node for more. `workspaces` searches several at
-        once, each passage naming its workspace."""
+        once, each passage naming its workspace. It is cheap (no model call): for a broad
+        question, call it several times with different wordings and keywords, and raise top_k
+        (up to 20), rather than trusting one query to reach every document."""
         found = post("/v1/search", {"question": question, "documents": top_k,
                                     **asked_of(workspace, workspaces)})
         return {"text_only": found.get("text_only", False), "sources": [
@@ -237,7 +242,9 @@ def build_server(client: httpx.Client) -> FastMCP:
             workspaces: list[str] | None = None) -> dict[str, Any]:
         """An answer written by the model set in Graph-Me-Maybe (it costs that model's calls),
         with the passages it was written from and `claims`, each statement of it checked against
-        them (`supported`, else a `correction`); `workspaces` asks several at once."""
+        them (`supported`, else a `correction`); `workspaces` asks several at once. It reads
+        what one question finds: for a question spanning many documents, gather them with several
+        `search` calls first, or ask each part of the question on its own."""
         answer = post("/v1/ask", {"question": question, "documents": top_k,
                                   **asked_of(workspace, workspaces)})
         return {"answer": answer["answer"], "text_only": answer.get("text_only", False),

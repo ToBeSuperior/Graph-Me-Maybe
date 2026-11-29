@@ -43,6 +43,7 @@ ENV_FIELDS = {
     "GRAPHME_PROVIDER": "provider",
     "GRAPHME_MODEL_BASE_URL": "base_url",
     "GRAPHME_MODEL": "model",
+    "GRAPHME_SUBSCRIPTION_ACCEPTED": "subscription_accepted",
     "GRAPHME_EMBEDDING_PROVIDER": "embedding_provider",
     "GRAPHME_EMBEDDING_MODEL": "embedding_model",
     "GRAPHME_EMBEDDING_DIMENSIONS": "embedding_dimensions",
@@ -148,6 +149,9 @@ class Settings(BaseModel):
     """GRAPHME_MODEL; the provider's default model when unset."""
     api_key: str | None = Field(default=None, repr=False)
     """Read only from the chosen provider's own variable."""
+    subscription_accepted: bool = False
+    """GRAPHME_SUBSCRIPTION_ACCEPTED: the owner has read and accepted what using subscription
+    accounts through the gateway means; `subscription` is refused without it."""
     embedding_provider: str = ""
     """The one embedder of the product (`model_endpoint.EMBEDDERS`); `hash` and `fake` only
     with GRAPHME_PROFILE=test. Unset: `default_embedder(provider)`."""

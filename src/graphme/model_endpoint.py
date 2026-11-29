@@ -26,6 +26,10 @@ PROVIDERS = {
                           key_env="ANTHROPIC_API_KEY", model="claude-haiku-5-5"),
     "gemini": Provider(wire="chat_completions", base_url=_GEMINI,
                        key_env="GEMINI_API_KEY", model="gemini-2.5-flash"),
+    # Claude and ChatGPT subscription accounts, through a gateway the app runs itself: its
+    # address and key come from that child, never from here.
+    "subscription": Provider(wire="chat_completions", base_url="http://127.0.0.1/v1",
+                             key_env="GRAPHME_SUBSCRIPTION_KEY", model="claude-haiku-5-5"),
 }
 EMBEDDERS = {
     **LOCAL_EMBEDDERS,

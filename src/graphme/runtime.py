@@ -5,6 +5,7 @@ import tempfile
 import threading
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
+from hashlib import sha1
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import httpx
 import neo4j
 
 from graphme import model_endpoint
+from graphme.adapters import chat, subscription
 from graphme.adapters.chat import Endpoint
 from graphme.adapters.embedding import KeptVectors, OpenAIBatchEmbeddings
 from graphme.adapters.export.neo4j_admin import LocalNeo4jAdmin
@@ -31,6 +33,7 @@ from graphme.adapters.storage.local_neo4j import USER, ensure_local_neo4j, insta
 from graphme.adapters.storage.local_neo4j import password as neo4j_password
 from graphme.adapters.storage.neo4j_space import Neo4jGraphSpace
 from graphme.adapters.storage.workspace_move import move_home_graph
+from graphme.adapters.subscription import Gateway
 from graphme.adapters.vision.chat_completions import ChatCompletionsVLMAdapter
 from graphme.adapters.vision.hierarchy_scope import RenderedHierarchyScopeProvider
 from graphme.adapters.vision.text_grouping import RenderedUnitGrouper
@@ -54,12 +57,26 @@ def chat_endpoint(settings: Settings) -> Endpoint:
     """Where every chat call of these settings goes, with its key -- checked first."""
     _require_chat_key(settings)
     wire = model_endpoint.PROVIDERS[settings.provider].wire
+    if settings.provider == "subscription":  # the child's own address and key, at each call
+        if not settings.subscription_accepted:
+            raise ValueError(SUBSCRIPTION_NOT_ACCEPTED)
+        gateway = subscription_gateway(settings)
+        # Started by the first model call, not here: a search makes an endpoint and may call
+        # no model at all. A missing program is still said at once.
+        if not gateway.installed():
+            raise LookupError("the subscription gateway is not installed -- install it in Keys "
+                              "and model")
+        # A stand-in per home: the child's real port changes with each start.
+        stand_in = f"http://127.0.0.1/gateway-{sha1(str(gateway.root).encode()).hexdigest()[:8]}/v1"
+        chat.RESTARTS[stand_in] = gateway.serve
+        return Endpoint(wire, stand_in, settings.model, None)
     return Endpoint(wire, settings.base_url, settings.model, settings.api_key)
 
 
 def _require_chat_key(settings: Settings) -> None:
     """A hosted provider refuses every call without its key: said before the first one."""
-    if model_endpoint.KEY_REQUIRED and settings.api_key is None:
+    if (model_endpoint.KEY_REQUIRED and settings.api_key is None
+            and settings.provider != "subscription"):
         key_env = model_endpoint.PROVIDERS[settings.provider].key_env
         raise ValueError(
             f"{key_env} is required (GRAPHME_PROVIDER={settings.provider}) -- "
@@ -82,6 +99,35 @@ def stop_local_models() -> None:
         homes = list(_local_models.values())
     for models in homes:
         models.stop_all()
+    subscription.stop_all()
+
+
+_subscriptions: dict[Path, Gateway] = {}
+
+
+SUBSCRIPTION_NOT_ACCEPTED = (
+    "subscription accounts need your acknowledgement first -- read and accept what they mean in "
+    "the app's Manage › Keys and model (GRAPHME_SUBSCRIPTION_ACCEPTED), then try again")
+
+
+def subscription_gateway(settings: Settings) -> Gateway:
+    """The one `Gateway` of the home these settings run on, in `<home>/subscription`."""
+    root = (settings.local_models or app_home()) / "subscription"
+    with _local_lock:
+        return _subscriptions.setdefault(root, Gateway(root))
+
+
+def subscription_gap(settings: Settings) -> str:
+    """What stops subscription accounts from answering, without starting anything: not
+    accepted, not installed, or no account signed in; '' when none of these."""
+    if not settings.subscription_accepted:
+        return SUBSCRIPTION_NOT_ACCEPTED
+    gateway = subscription_gateway(settings)
+    if not gateway.installed():
+        return "the subscription gateway is not installed -- install it in Keys and model"
+    if not gateway.accounts():
+        return "no subscription account is signed in -- sign one in in Keys and model"
+    return ""
 
 
 def create_embedder(settings: Settings) -> OpenAIBatchEmbeddings:

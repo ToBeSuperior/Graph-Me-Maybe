@@ -1,5 +1,5 @@
-"""The demo's additions to the server: sample documents to try it on, two readings of every
-page and ten minutes to draw one, and Neo4j warmed at start. `graphme app` runs it."""
+"""The demo's additions to the server: sample documents to try it on, ten minutes to draw a
+page, and Neo4j warmed at start. `graphme app` runs it."""
 from __future__ import annotations
 
 import logging
@@ -48,12 +48,12 @@ def samples(demo: Demo) -> APIRouter:
 
 
 def demo_settings(environ: dict[str, str] | None = None) -> Settings:
-    """The settings build-graph reads, but two readings of every page and ten minutes to draw
-    one unless they say otherwise -- where this demo differs from build-graph on purpose."""
+    """The settings build-graph reads, but ten minutes to draw a page unless they say otherwise
+    -- where this demo differs from build-graph on purpose. A page is read once, as build-graph
+    reads it: a second reading, and the call choosing between two, cost the model and the time
+    for an outline that differed from the first no more than a second build of the same file."""
     settings = load_settings(environ)
     update: dict[str, Any] = {}
-    if "hierarchy_readings" not in settings.model_fields_set:
-        update["hierarchy_readings"] = 2
     if "render_timeout_seconds" not in settings.model_fields_set:
         update["render_timeout_seconds"] = 600.0
     return settings.model_copy(update=update)

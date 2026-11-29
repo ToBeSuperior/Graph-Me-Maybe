@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Request
 
-from graphme import context_menu, model_endpoint
+from graphme import context_menu, model_endpoint, runtime
 from graphme.adapters.chat import auth_headers
 from graphme.adapters.local_models import LocalModels
 from graphme.config import ENV_FIELDS, LOOPBACK, Settings, app_home, read_dotenv, read_yaml
@@ -40,6 +40,7 @@ _CHOICES = (
     ("GRAPHME_EMBEDDING_PROVIDER", False),
     ("GRAPHME_MODEL_BASE_URL", False),
     ("GRAPHME_MODEL", False),
+    ("GRAPHME_SUBSCRIPTION_ACCEPTED", False),
     ("GRAPHME_HIERARCHY_READINGS", False),
     ("GRAPHME_CHECK_ANSWERS", False),
     ("GRAPHME_PREVIEW_CACHE_MB", False),
@@ -68,7 +69,8 @@ def editable(settings: Settings) -> tuple[tuple[str, bool], ...]:
     """What the settings page can change: the chosen provider's key, the embedder's key when
     it is another variable, and what the model is asked. Neo4j is not -- the server starts its
     own, and Aura is asked for only when exporting."""
-    keys = [model_endpoint.PROVIDERS[settings.provider].key_env]
+    keys = [] if settings.provider == "subscription" else [
+        model_endpoint.PROVIDERS[settings.provider].key_env]  # its key is the child's own
     if (row := model_endpoint.EMBEDDERS.get(settings.embedding_provider)) and row.key_env and \
             row.key_env not in keys:
         keys.append(row.key_env)
@@ -159,13 +161,17 @@ def changed(
         new = load({**stored, **os.environ, **values})
     except ValueError as error:
         raise ValueError(f"a setting is not valid: {error}") from error
+    if new.provider == "subscription" and not new.subscription_accepted:
+        raise Busy("subscription accounts need your acknowledgement first -- accept what they "
+                   "mean (GRAPHME_SUBSCRIPTION_ACCEPTED) before choosing them")
     chat_key = model_endpoint.PROVIDERS[new.provider].key_env
     embed_row = model_endpoint.EMBEDDERS.get(new.embedding_provider)
     chat_headers = auth_headers(model_endpoint.PROVIDERS[new.provider].wire, new.api_key)
-    checks: list[tuple[str, Callable[[], str | None]]] = [
-        (chat_key, lambda: _models(new.base_url, chat_headers)),
-        ("GRAPHME_MODEL_BASE_URL", lambda: _models(new.base_url, chat_headers)),
-    ]
+    checks: list[tuple[str, Callable[[], str | None]]] = [] if new.provider == "subscription" \
+        else [
+            (chat_key, lambda: _models(new.base_url, chat_headers)),
+            ("GRAPHME_MODEL_BASE_URL", lambda: _models(new.base_url, chat_headers)),
+        ]  # a subscription's address is the child's: nothing to try before it is saved
     if embed_row is not None and new.embedding_key:  # a test embedder has no key to try
         embed_headers = auth_headers("chat_completions", new.embedding_key)
         checks.insert(0, (embed_row.key_env, lambda: _models(embed_row.base_url, embed_headers)))
@@ -197,10 +203,40 @@ def write_env(path: Path, values: dict[str, str], drop: set[str] | None = None) 
     temporary.replace(path)
 
 
+def _start_subscription(settings: Settings) -> str:
+    """The child started, off the request path; what is wrong with it, or ''."""
+    if settings.provider != "subscription" or runtime.subscription_gap(settings):
+        return ""
+    try:
+        runtime.subscription_gateway(settings).serve()
+    except (OSError, RuntimeError, LookupError, ValueError) as error:
+        return f"the subscription gateway does not start ({error})"
+    return ""
+
+
+def _subscription_problem(settings: Settings) -> str:
+    """Why subscription accounts would not answer, or ''. Asks a child already running; it
+    never starts one (a settings request must not wait for that)."""
+    if gap := runtime.subscription_gap(settings):
+        return gap
+    try:
+        offered = runtime.subscription_gateway(settings).models(10)
+    except LookupError:
+        return "the subscription gateway is not running -- it starts when a document is read"
+    except (OSError, ValueError) as error:
+        return f"the subscription gateway does not answer ({error})"
+    if settings.model not in offered:
+        return (f"the signed-in accounts do not offer {settings.model} -- choose another model"
+                " or sign in an account that has it")
+    return ""
+
+
 def preflight_behind(settings: Settings) -> None:
     """`preflight` logged from a thread of its own: it asks the model and embedding servers,
     which can take seconds each, and the server is to answer from the moment it starts."""
     def said() -> None:
+        if said_start := _start_subscription(settings):
+            logging.warning("not ready: %s", said_start)
         for problem in preflight(settings):
             logging.warning("not ready: %s", problem)
 
@@ -228,9 +264,13 @@ def preflight(settings: Settings) -> list[str]:
                  auth_headers("chat_completions", settings.embedding_key)) == "refused":
         problems.append(f"{settings.embedding_provider} refused the search API key -- check"
                         " that it is that provider's key.")
-    chat = _models(settings.base_url,
-                   auth_headers(model_endpoint.PROVIDERS[settings.provider].wire, settings.api_key))
-    if chat == "refused" and not settings.api_key:
+    chat = None if settings.provider == "subscription" else _models(
+        settings.base_url,
+        auth_headers(model_endpoint.PROVIDERS[settings.provider].wire, settings.api_key))
+    if settings.provider == "subscription":
+        if problem := _subscription_problem(settings):
+            problems.append(problem[0].upper() + problem[1:] + ".")
+    elif chat == "refused" and not settings.api_key:
         problems.append("The LLM API key is empty -- choose the provider that reads documents"
                         f" and answers ({settings.provider}) and put in its key in Keys and"
                         " model.")

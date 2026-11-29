@@ -438,6 +438,63 @@ test('the search model is chosen from two, each saying whether it is installed',
   await expect(page.getByTestId('search-model-korean').getByRole('button', { name: '삭제' })).toHaveCount(0);
 });
 
+test('subscription accounts stay closed until the risk is acknowledged, then sign in and are chosen', async ({ page }) => {
+  const fake = await fakeApi(page);
+  await page.goto('/manage/settings');
+  // The acknowledgement is given only beside the risk it accepts, never as a raw field.
+  await expect(page.locator('code', { hasText: 'GRAPHME_SUBSCRIPTION_ACCEPTED' })).toHaveCount(0);
+  const section = page.getByTestId('subscription-section');
+  await expect(section).not.toHaveAttribute('open', '');
+  await section.getByText('구독 계정', { exact: true }).click();
+  await expect(section).toContainText('계정을 잃어도 되는 것');
+  await expect(section.getByRole('link', { name: 'CLIProxyAPI' })).toHaveAttribute('href', 'https://github.com/router-for-me/CLIProxyAPI');
+  await expect(section.getByRole('link', { name: '라이선스' })).toHaveAttribute('href', 'https://github.com/router-for-me/CLIProxyAPI/blob/main/LICENSE');
+  await expect(section.getByRole('button', { name: /로그인/ })).toHaveCount(0);
+  await section.getByRole('checkbox', { name: /위험을 이해/ }).click();
+  await expect.poll(() => fake.saved).toContainEqual({ GRAPHME_SUBSCRIPTION_ACCEPTED: 'true' });
+  await expect(section.getByRole('button', { name: /로그인/ })).toHaveCount(3);
+  const puts = fake.saved.length;
+  await section.getByRole('button', { name: 'Claude 로그인' }).click();
+  await expect(section.getByText('claude-invented@test')).toBeVisible();
+  // A button in the section is not the settings form's submit.
+  await page.waitForTimeout(300);
+  await expect(page.getByText('저장했습니다')).toHaveCount(0);
+  expect(fake.saved.length).toBe(puts);
+  await section.getByRole('button', { name: '로그아웃' }).click();
+  await expect(section.getByText('claude-invented@test')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(page.getByText('저장했습니다')).toHaveCount(0);
+  expect(fake.saved.length).toBe(puts);
+  await section.getByRole('button', { name: 'Claude 로그인' }).click();
+  await expect(section.getByText('claude-invented@test')).toBeVisible();
+  // Nothing runs the program before it is chosen, so it lists no model yet: the default is offered.
+  const model = section.getByRole('combobox', { name: '모델' });
+  await expect(model).toHaveValue('claude-haiku-5-5');
+  await expect(model.locator('option')).toHaveCount(1);
+  await section.getByRole('button', { name: '구독 계정 사용' }).click();
+  await expect.poll(() => fake.saved).toContainEqual({ GRAPHME_PROVIDER: 'subscription', GRAPHME_MODEL: 'claude-haiku-5-5' });
+  await expect(section.getByText('구독 계정을 쓰는 중')).toBeVisible();
+  // Chosen, the program runs and lists its models; the saved one stays chosen.
+  await expect(model.locator('option')).toHaveCount(2);
+  await expect(model).toHaveValue('claude-haiku-5-5');
+  await expect(section.getByRole('button', { name: '제거' })).toBeDisabled();
+  // The acknowledgement stays while the provider rests on it.
+  await expect(section.getByRole('checkbox', { name: /위험을 이해/ })).toBeDisabled();
+});
+
+test('a failed install of the subscription program can be tried again', async ({ page }) => {
+  await fakeApi(page, { installFails: 1 });
+  await page.goto('/manage/settings');
+  const section = page.getByTestId('subscription-section');
+  await section.getByText('구독 계정', { exact: true }).click();
+  await section.getByRole('checkbox', { name: /위험을 이해/ }).click();
+  await expect(section.getByRole('alert')).toContainText('checksum does not match');
+  await expect(section.getByRole('button', { name: /로그인/ })).toHaveCount(0);
+  await section.getByRole('button', { name: '다시 설치' }).click();
+  await expect(section.getByRole('button', { name: /로그인/ })).toHaveCount(3);
+  await expect(section.getByRole('button', { name: '다시 설치' })).toHaveCount(0);
+});
+
 test('an MCP client is connected with one command, and reads only the workspaces switched on', async ({ page, context }) => {
   const fake = await fakeApi(page);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

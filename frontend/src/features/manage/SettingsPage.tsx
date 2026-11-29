@@ -8,6 +8,7 @@ import { Badge, Button, Dialog, DialogContent, Input, Spinner } from '../../comp
 import { useT } from '../../lib/i18n';
 import { keys, useSearchModels, useSettings, useWorkspaces } from '../../lib/queries';
 import { PageHeader } from './ManageLayout';
+import { SubscriptionSection } from './SubscriptionSection';
 
 export function SettingsPage() {
   const t = useT();
@@ -17,7 +18,9 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const changed = Object.values(values).some((v) => v.trim());
-  const fields = data?.fields ?? [];
+  // The subscription acknowledgement is given only beside the risk it accepts
+  // (SubscriptionSection), never typed into a raw field.
+  const fields = (data?.fields ?? []).filter((f) => f.env !== 'GRAPHME_SUBSCRIPTION_ACCEPTED');
   // A provider chosen here reads its own key: shown at once, so the switch and the key are one
   // save -- otherwise a Claude key had no field until a save without it went through.
   const keyFields = fields.flatMap((f) => {
@@ -109,6 +112,7 @@ export function SettingsPage() {
             <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">{t('advancedSettings')}</summary>
             <div className="mt-4 grid gap-4">{ordered.filter((f) => !f.secret).map(field)}</div>
           </details>
+          <SubscriptionSection />
           <div className="flex items-center gap-3">
             <Button type="submit" variant="primary" disabled={!changed || saving}>
               {saving && <Spinner className="size-3.5" />}{t('saveSettings')}

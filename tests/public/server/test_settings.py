@@ -357,13 +357,14 @@ def test_the_startup_check_does_not_hold_the_server_back(monkeypatch: pytest.Mon
     import threading
     import time
 
+    from graphme.config import Settings
     from graphme.server import settings as checks
 
     told = threading.Event()
     monkeypatch.setattr(checks, "preflight",
                         lambda _settings: (time.sleep(1), told.set(), ["invented problem"])[2])
     started = time.monotonic()
-    checks.preflight_behind(None)  # type: ignore[arg-type]  # the check is replaced above
+    checks.preflight_behind(Settings())
     assert time.monotonic() - started < 0.5
     assert told.wait(5)
 

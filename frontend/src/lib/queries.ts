@@ -19,6 +19,7 @@ export const keys = {
   exportJob: ['export'] as const,
   settings: ['settings'] as const,
   searchModels: ['searchModels'] as const,
+  subscription: ['subscription'] as const,
   workspaces: ['workspaces'] as const,
   mail: ['mail'] as const,
   watch: ['watch'] as const,
@@ -108,6 +109,13 @@ export const useSearchModels = () =>
     refetchInterval: (query) => (query.state.data?.some((m) => m.fetching) ? 1000 : false),
   });
 
+/** The subscription accounts' program: asked again every second while it is fetched or a sign-in runs. */
+export const useSubscription = () =>
+  useQuery({
+    queryKey: keys.subscription,
+    queryFn: () => call(api.GET('/v1/subscription')),
+    refetchInterval: (query) => (query.state.data?.fetching || query.state.data?.signing_in ? 1000 : false),
+  });
 
 /** How often the workspaces are asked again while the page shows. */
 const WORKSPACES_EVERY = 5000;

@@ -483,10 +483,14 @@ class CorpusBuilds(Previews):
         """The passages not embedded yet embedded, said on `build` as it goes; False, with the
         error said there, when they could not be."""
 
+        began = time.monotonic()
+
         def embedded(done: int, total: int) -> None:
+            # At the pace kept since the embedding began, as a reading's time left is.
+            build.remaining = time_left((began, 0), time.monotonic(), done, total)
             build.done, build.total = done, total
 
-        build.state, build.done, build.total = "embedding", 0, 0
+        build.state, build.done, build.total, build.remaining = "embedding", 0, 0, None
         try:
             build.embedded = self.rag().embed(on_progress=embedded)
         except Exception:  # noqa: BLE001 -- the build's state says what happened

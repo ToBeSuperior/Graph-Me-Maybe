@@ -10,7 +10,9 @@ neighbourhood; here it is re-owned by the table that actually encloses it.
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -195,6 +197,9 @@ def read_node_crop(node: GraphNode, *, asset_store: AssetStore) -> bytes | None:
         return None
     return read_crop(asset_hash, asset_store)
 
+
+CROP_WORKERS = min(8, os.cpu_count() or 1)
+"""Crops of one page encoded at once."""
 
 WEBP_QUALITY = 85
 WEBP_LOSSY_SHARE = 0.5
@@ -382,13 +387,19 @@ def bind_page_visuals(
     # Text takes part in the merge so a table can own it, but it is never cropped: the
     # words are read from the source, and a picture of them says nothing the text does not.
     visual = {item.node.id for item in placed if item.node.type in VISUAL_TYPES}
-    crops = {
-        node_id: (put_crop(asset_store, crop(box.rounded())), box.rounded())
+    cut = [
+        (node_id, box.rounded(), crop(box.rounded()))
         for node_id, box in [*boxes.items(), *scans.items()]
         # A rule drawn across the page has no height to speak of. It still sits somewhere
         # and takes part in the merge, but a box that rounds away has no picture in it.
         if (node_id in visual or node_id in scans) and _has_area(box)
-    }
+    ]
+    # Cut in turn from the one page picture, encoded side by side: the encoder lets go of
+    # the interpreter, and a page of photographs otherwise waited on each crop in turn.
+    with ThreadPoolExecutor(max_workers=CROP_WORKERS) as encoders:
+        stored = list(encoders.map(lambda item: put_crop(asset_store, item[2]), cut))
+    crops = {node_id: (asset_hash, box)
+             for (node_id, box, _), asset_hash in zip(cut, stored, strict=True)}
 
     nodes = tuple(
         node.model_copy(

@@ -70,6 +70,7 @@ from graphme.adapters.storage.graph_rag import (
     one_search,
 )
 from graphme.adapters.storage.neo4j_space import Neo4jGraphSpace, modified_at
+from graphme.adapters.subscription import KINDS
 from graphme.api import GraphMe
 from graphme.application.embedded_documents import name_part
 from graphme.application.ingest import documents_at
@@ -439,7 +440,51 @@ def create_app(
                 else demo.settings
             if menu:
                 context_menu.switch(menu, home_of(new))
+        if not new.subscription_accepted:
+            demo.subscription.gateway.stop()  # the program and accounts stay
+        elif new.provider == "subscription":
+            demo.subscription.start_behind()  # what it offers fills the page's model list
         return {**described(new), "samples": has_samples()}
+
+    # Subscription accounts ----------------------------------------------------------------
+
+    @v1.get("/subscription", response_model=api.Subscription)
+    def subscription() -> dict[str, Any]:
+        """What the settings page shows: never starts the program."""
+        return demo.subscription.listed()
+
+    @v1.post("/subscription/install", status_code=202, response_model=api.Subscription,
+             dependencies=[HERE])
+    def install_subscription() -> dict[str, Any]:
+        """The program fetched behind; refused (409) until accepted."""
+        demo.subscription.install()
+        return demo.subscription.listed()
+
+    @v1.post("/subscription/sign-in/{kind}", response_model=api.SubscriptionSignIn,
+             dependencies=[HERE])
+    def sign_in_subscription(kind: str) -> dict[str, str]:
+        """An account kind's sign-in begun and its page opened. A plain `def`: it waits up to
+        ~15 s for the address, on the threadpool."""
+        if kind not in KINDS:
+            raise HTTPException(404, f"no account kind {kind}")
+        try:
+            url = demo.subscription.sign_in(kind)
+        except RuntimeError as error:
+            raise HTTPException(409, str(error)) from error
+        return opened_in_browser(url)
+
+    @v1.delete("/subscription/accounts/{name}", response_model=api.Subscription,
+               dependencies=[HERE])
+    def sign_out_subscription(name: str) -> dict[str, Any]:
+        with refused():
+            demo.subscription.gateway.sign_out(name)
+        return demo.subscription.listed()
+
+    @v1.delete("/subscription", response_model=api.Subscription, dependencies=[HERE])
+    def remove_subscription() -> dict[str, Any]:
+        """The program and every account deleted -- refused (409) while it is the provider."""
+        demo.subscription.remove()
+        return demo.subscription.listed()
 
     # Search models run on this machine ---------------------------------------------------
 

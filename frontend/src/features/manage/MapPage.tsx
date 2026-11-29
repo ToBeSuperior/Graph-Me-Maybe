@@ -1,14 +1,15 @@
 // The documents of the graph and how they are tied: an arrow from a document to one it cites,
 // thicker the more it names it, and a dashed line between documents that say alike things.
 // Drawn flat (vis) or as a sky in 3D (`graph/Space3D`, loaded only when asked for). Picking one
-// rings its neighbours and opens its own outline graph beside the map. A space of thousands draws
-// its best-linked documents only (the server says how many there are in all).
+// rings every document reached from it and opens its own outline graph beside the map. A space of
+// thousands draws its best-linked documents only (the server says how many there are in all).
 import { AlertTriangle, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DataSet, Network, type Edge, type Node } from 'vis-network/standalone';
 import { Button, Empty, Skeleton } from '../../components/ui';
 import { OutlineGraph } from '../../graph/OutlineGraph';
+import { subgraphOf } from '../../graph/bodies';
 import { EDGE, INTERACTION, PHYSICS, neoEdge, neoNode, paint, tip, wheelAfterClick } from '../../graph/look';
 import { cn, formatOf, shownName, stem } from '../../lib/format';
 
@@ -89,11 +90,11 @@ export function MapPage() {
     return () => { unbind(); network.destroy(); net.current = null; shownNodes.current = null; };
   }, [map, fills, tick, t, navigate, view]);
 
-  // The picked document filled, the documents tied to it either way ringed.
+  // The picked document filled, every document reached from it through ties either way ringed.
   useEffect(() => {
     const data = shownNodes.current;
     if (!data || !map) return;
-    const tied = new Set([...map.links, ...map.similar].flatMap((l) => (l.from === picked ? [l.to] : l.to === picked ? [l.from] : [])));
+    const tied = subgraphOf(picked, [...map.links, ...map.similar]);
     const ring = token('--accent-9');
     const fill = (id: string) => fills.get(id) ?? OTHER_FILL;
     data.update(data.getIds().map((id) => ({

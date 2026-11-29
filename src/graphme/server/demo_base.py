@@ -43,6 +43,7 @@ from graphme.server.jobs import (
 from graphme.server.mail_accounts import MailAccounts
 from graphme.server.mail_sync import MailSync
 from graphme.server.search_models import SearchModels
+from graphme.server.subscription_accounts import SubscriptionAccounts
 from graphme.server.threads import ThreadStore
 from graphme.server.watch import Watcher
 from graphme.server.workspaces import Workspaces
@@ -66,6 +67,7 @@ class DemoBase:
         self.settings = settings
         self.renderer = renderer
         self.search_models = SearchModels(cast("Demo", self))
+        self.subscription = SubscriptionAccounts(cast("Demo", self))
         if root is None:
             # A folder of its own, gone with it: a demo made for a moment (a test) leaves none.
             self.root = Path(tempfile.mkdtemp(prefix=state.ROOT_PREFIX))

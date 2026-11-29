@@ -81,6 +81,9 @@ def test_a_document_is_read_with_its_words_and_its_pages_shown_to_the_model(
         answer = json.dumps({field: [] for field in schema["required"]})
         return httpx.Response(200, json={"choices": [{"message": {"content": answer}}]})
 
+    # The viewer is the one there: a version check would fetch it through the fake model below.
+    from graphme import release_assets
+    monkeypatch.setattr(release_assets, "viewer", lambda into, **_: into)
     client = httpx.Client
     monkeypatch.setattr(api.httpx, "Client", lambda **_: client(
         transport=httpx.MockTransport(nothing_found)))

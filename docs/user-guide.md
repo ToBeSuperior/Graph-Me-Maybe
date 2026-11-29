@@ -282,6 +282,25 @@ once: for more, pick fewer, or ask in the workspace a folder already built is in
   before it is saved and never shown back. Editing `.env` directly works too; shell variables override
   it.
 
+## Subscription accounts (advanced)
+
+Reading a document sends its pages to a vision model, and on a provider's API every page is billed.
+If you already pay for a Claude, ChatGPT or Gemini subscription, this option reads your documents on
+that subscription instead, with no per-page API cost. It is off by default.
+
+**Risk.** Subscription accounts are meant for the providers' own apps. CLIProxyAPI, an open-source
+project this option runs on your machine, presents the requests as those apps do. This may be
+against a provider's terms, and a provider may limit or suspend an account used this way. Use an
+account you can afford to lose. Your documents' pages go to the provider as they do with an API key.
+
+- **Turn it on:** Manage › Keys and model › **Advanced**, read the risk there, switch it on, then
+  sign in each account (Claude, ChatGPT, Gemini) in your browser. The app fetches CLIProxyAPI
+  (https://github.com/router-for-me/CLIProxyAPI, MIT) only then.
+- **Where it runs:** on this machine only, on a local address no other computer can reach, started
+  with the app and stopped when it ends. Searching keeps its own models.
+- **Turn it off or remove it:** the switch stops it and keeps the accounts signed in; **Remove**
+  there deletes the signed-in accounts and the downloaded program.
+
 ## Exporting the graph
 
 **Manage › Export** (or `graphme export-corpus`) writes the graph — documents, outlines, links,

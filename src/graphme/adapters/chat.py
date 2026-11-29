@@ -11,7 +11,8 @@ import base64
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from typing import Any
 
@@ -177,6 +178,11 @@ def auth_headers(wire: Wire, key: str | None) -> dict[str, str]:
     return {} if key is None else {"Authorization": f"Bearer {key}"}
 
 
+RESTARTS: dict[str, Callable[[], tuple[str, str]]] = {}
+"""By a stand-in address: the server's current `(address, key)`, started if it is not running.
+A request to a stand-in goes to that current address, never to one remembered."""
+
+
 def complete(
     client: httpx.Client,
     endpoint: Endpoint,
@@ -187,7 +193,32 @@ def complete(
     name: str = "answer",
 ) -> str:
     """The model's answer as text. With a schema the answer is held to it (JSON); `name` is
-    the schema's name on the chat-completions wire."""
+    the schema's name on the chat-completions wire. A stand-in address (`RESTARTS`) is asked
+    for the server's current address and key at every call, and once more when it refuses."""
+    current = RESTARTS.get(endpoint.base_url.rstrip("/"))
+    if current is None:
+        return _complete(client, endpoint, system=system, content=content, schema=schema,
+                         name=name)
+    for attempt in (0, 1):
+        base_url, key = current()
+        try:
+            return _complete(client, replace(endpoint, base_url=base_url, key=key),
+                             system=system, content=content, schema=schema, name=name)
+        except httpx.ConnectError:
+            if attempt:
+                raise
+    raise AssertionError("unreachable")
+
+
+def _complete(
+    client: httpx.Client,
+    endpoint: Endpoint,
+    *,
+    system: str,
+    content: Content,
+    schema: dict[str, Any] | None,
+    name: str,
+) -> str:
     base = endpoint.base_url.rstrip("/")
     headers = auth_headers(endpoint.wire, endpoint.key)
     if endpoint.wire == "messages":

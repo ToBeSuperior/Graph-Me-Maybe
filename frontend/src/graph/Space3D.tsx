@@ -15,7 +15,7 @@ import { AdditiveBlending, BufferAttribute, BufferGeometry, Points, PointsMateri
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { CorpusMap } from '../api/client';
 import { formatOf } from '../lib/format';
-import { frameDistance, makeBodies, namedOnPick, shapeOf, type Lit, type Shape } from './bodies';
+import { frameDistance, makeBodies, neighboursOf, subgraphOf, shapeOf, type Lit, type Shape } from './bodies';
 
 type Body = { id: string; name: string; shape: Shape; size: number; x?: number; y?: number; z?: number };
 type Tie = { source: string | Body; target: string | Body; cites: boolean; weight: number };
@@ -189,13 +189,16 @@ export default function Space3D({ map, palette, names, picked, onPick, turning, 
     const g = graph.current;
     if (!g) return;
     wake.current();
-    // The picked body and what it is tied to keep their light and show their names; the rest fade.
-    const near = namedOnPick(picked, [...map.links, ...map.similar]);
+    // The picked body and every body reached from it keep their light, and so do the ties among
+    // them; the rest fade. Only it and the bodies tied to it directly show their names.
+    const ties = [...map.links, ...map.similar];
+    const near = subgraphOf(picked, ties);
+    const named = neighboursOf(picked, ties);
     const lit = (id: string) => !picked || near.has(id);
     const end = (e: string | Body) => (typeof e === 'string' ? e : e.id);
     const bodies = lights.current;
-    bodies?.lit.forEach((l, id) => bodies.light(l, lit(id), near.has(id)));
-    g.linkColor((l) => (!picked || end((l as Tie).source) === picked || end((l as Tie).target) === picked
+    bodies?.lit.forEach((l, id) => bodies.light(l, lit(id), named.has(id)));
+    g.linkColor((l) => (lit(end((l as Tie).source))
         ? ((l as Tie).cites ? '#9FB8FF' : '#5B6478') : DIM));
     // Letting go of a pick leaves the camera where it is: the reader was looking there.
     if (!picked) return;
@@ -203,11 +206,11 @@ export default function Space3D({ map, palette, names, picked, onPick, turning, 
     const node = all.find((n) => n.id === picked);
     if (!node || node.x === undefined) return;
     // The picked body becomes the point the sky turns about, and the camera comes to it along
-    // the line it is seen on now, to where every body tied to it is in view.
+    // the line it is seen on now, to where every body tied to it directly is in view.
     const { x = 0, y = 0, z = 0 } = node;
     const eye = g.cameraPosition();
     const off = Math.hypot(eye.x - x, eye.y - y, eye.z - z) || 1;
-    const stop = frameDistance(node, all.filter((n) => n.id !== picked && near.has(n.id)));
+    const stop = frameDistance(node, all.filter((n) => n.id !== picked && named.has(n.id)));
     g.cameraPosition({ x: x + ((eye.x - x) / off) * stop, y: y + ((eye.y - y) / off) * stop, z: z + ((eye.z - z) / off) * stop }, { x, y, z }, 1200);
   }, [picked, map]);
 

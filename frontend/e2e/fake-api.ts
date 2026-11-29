@@ -38,7 +38,7 @@ const BUILD_STARTED = { id: 'bx', kind: 'build', state: 'reading', done: 0, tota
 export async function fakeApi(page: Page,
   { box = true, boxDrive = true, googleDrive = true, oneDrive = true, dropbox = true, workspaces = true, empty = false, slow = 0, samples = true, jobs = [] as FakeJob[], key = '', reading = [] as Record<string, unknown>[],
     progress = null as Record<string, unknown> | null, elapsed = null as number | null, starting = 0,
-    problems = null as string[] | null, mailWorkspace = false, mailRefused = '', mailDoc = false, gone = false, pageCount = 2, versions = false } = {}): Promise<Fake> {
+    problems = null as string[] | null, mailWorkspace = false, mailRefused = '', mailDoc = false, gone = false, pageCount = 2, versions = false, installFails = 0 } = {}): Promise<Fake> {
   const fake: Fake = {
     searchModels: [
       { name: 'general', model: 'harrier-oss-v1-0.6b', size: 639448320, installed: false, chosen: true,
@@ -50,6 +50,20 @@ export async function fakeApi(page: Page,
     connected: { box: false, google: false, onedrive: false, dropbox: false, icloud: false, synology: false }, boxDrive: [], box: { configured: box, connected: box, picked: [], built: 0 },
     installed: [], removed: [], reset: 0, asked: [], answered: 0, topK: [], saved: [], cancelled: [], refused: 0,
     uploaded: [], built: [], starting, threads: {}, turns: [], scoped: [], mail: { accounts: [], connected: [], read: [], earlier: 0, left: [] }, watch: [], watchBuilt: [], watchFolders: [], deletedDocs: [], ungrouped: [] };
+  // Subscription accounts: installed on the acknowledgement; a sign-in shows as running for one
+  // look, then the account is there. As on a real server, the program runs -- and lists its
+  // models -- only once subscription is the saved provider.
+  const sub = { accepted: false, installed: false, running: false, accounts: [] as { name: string; kind: string }[],
+    signing_in: null as string | null, provider: 'openai', model: 'gpt-x', error: null as string | null, looks: 0 };
+  const subscription = () => {
+    if (sub.signing_in && ++sub.looks > 1) {
+      sub.accounts.push({ name: `${sub.signing_in}-invented@test`, kind: sub.signing_in });
+      sub.signing_in = null;
+    }
+    return { accepted: sub.accepted, installed: sub.installed, fetching: null, running: sub.running,
+      accounts: sub.accounts, signing_in: sub.signing_in, error: sub.error,
+      models: sub.running && sub.accounts.length ? ['invented-model-a', 'claude-haiku-5-5'] : [] };
+  };
   if (mailWorkspace) fake.workspaces.items.push({ id: 'm1', name: 'kim@invented.test', mcp: false, kind: 'mail', account: 'a1' } as never);
   if (mailWorkspace) fake.workspaces.active = 'm1';
   // A revised version of the procedure, folded under it until it is ungrouped.
@@ -216,10 +230,36 @@ export async function fakeApi(page: Page,
       else { fake.installed.push(searchModel[1]); row.fetching = { done: 0, total: row.size }; }
       return json(route, fake.searchModels, method === 'DELETE' ? 200 : 202);
     }
+    if (path === '/v1/subscription' && method === 'GET') return json(route, subscription());
+    if (path === '/v1/subscription/install') {
+      // Fetched behind: a failure shows on the next read, never on this answer.
+      if (installFails-- > 0) sub.error = 'invented.tar.gz: checksum does not match -- not installed';
+      else Object.assign(sub, { installed: true, error: null });
+      return json(route, subscription(), 202);
+    }
+    const signIn = path.match(/^\/v1\/subscription\/sign-in\/([^/]+)$/);
+    if (signIn) {
+      if (!sub.accepted) return json(route, { detail: 'accept first' }, 409);
+      Object.assign(sub, { signing_in: signIn[1], looks: 0 });
+      return json(route, { url: 'https://login.invented.test/start' });
+    }
+    const subAccount = path.match(/^\/v1\/subscription\/accounts\/([^/]+)$/);
+    if (subAccount && method === 'DELETE') {
+      sub.accounts = sub.accounts.filter((a) => a.name !== decodeURIComponent(subAccount[1]));
+      return json(route, subscription());
+    }
+    if (path === '/v1/subscription' && method === 'DELETE') {
+      Object.assign(sub, { installed: false, running: false, accounts: [] });
+      return json(route, subscription());
+    }
     if (path === '/v1/settings') {
       if (method === 'PUT') {
         const values = route.request().postDataJSON().values;
         fake.saved.push(values);
+        if (values.GRAPHME_PROVIDER) sub.provider = values.GRAPHME_PROVIDER;
+        if (values.GRAPHME_MODEL) sub.model = values.GRAPHME_MODEL;
+        if (sub.provider === 'subscription') sub.running = true;
+        if (values.GRAPHME_SUBSCRIPTION_ACCEPTED) sub.accepted = values.GRAPHME_SUBSCRIPTION_ACCEPTED === 'true';
         if (values.GRAPHME_EMBEDDING_PROVIDER) {
           for (const m of fake.searchModels) m.chosen = m.name === values.GRAPHME_EMBEDDING_PROVIDER;
         }
@@ -227,9 +267,10 @@ export async function fakeApi(page: Page,
       const key = !!fake.saved.length;
       return json(route, { endpoint: 'openai', samples, problems: key ? [] : problems ?? ['The LLM API key is empty'], fields: [
         { env: 'OPENAI_API_KEY', secret: true, set: key, value: null, hint: key ? 'abcd' : null },
-        { env: 'GRAPHME_PROVIDER', secret: false, set: true, value: 'openai', hint: null,
+        { env: 'GRAPHME_PROVIDER', secret: false, set: true, value: sub.provider, hint: null,
           choices: { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY' } },
-        { env: 'GRAPHME_MODEL', secret: false, set: true, value: 'gpt-x', hint: null },
+        { env: 'GRAPHME_MODEL', secret: false, set: true, value: sub.model, hint: null },
+        { env: 'GRAPHME_SUBSCRIPTION_ACCEPTED', secret: false, set: sub.accepted, value: String(sub.accepted), hint: null },
       ] });
     }
     // The graph DB still starting: the server answers 503 with Retry-After (`GraphStarting`).

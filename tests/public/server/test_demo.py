@@ -16,10 +16,10 @@ def test_the_samples_are_written_the_same_each_time(tmp_path: Path) -> None:
     assert first == second and len(first) == 10
 
 
-def test_the_demo_reads_twice_unless_told() -> None:
-    assert demo_settings({"GRAPHME_PROFILE": "test"}).hierarchy_readings == 2
-    told = {"GRAPHME_PROFILE": "test", "GRAPHME_HIERARCHY_READINGS": "1"}
-    assert demo_settings(told).hierarchy_readings == 1
+def test_the_demo_reads_a_page_once_unless_told() -> None:
+    assert demo_settings({"GRAPHME_PROFILE": "test"}).hierarchy_readings == 1
+    told = {"GRAPHME_PROFILE": "test", "GRAPHME_HIERARCHY_READINGS": "2"}
+    assert demo_settings(told).hierarchy_readings == 2
 
 
 def test_the_samples_command_lists_its_files_on_a_console_that_has_no_hangul(

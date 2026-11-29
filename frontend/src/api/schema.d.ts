@@ -52,6 +52,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Subscription
+         * @description What the settings page shows: never starts the program.
+         */
+        get: operations["subscription_v1_subscription_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove Subscription
+         * @description The program and every account deleted -- refused (409) while it is the provider.
+         */
+        delete: operations["remove_subscription_v1_subscription_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/subscription/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Subscription
+         * @description The program fetched behind; refused (409) until accepted.
+         */
+        post: operations["install_subscription_v1_subscription_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/subscription/sign-in/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign In Subscription
+         * @description An account kind's sign-in begun and its page opened. A plain `def`: it waits up to
+         *     ~15 s for the address, on the threadpool.
+         */
+        post: operations["sign_in_subscription_v1_subscription_sign_in__kind__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/subscription/accounts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign Out Subscription */
+        delete: operations["sign_out_subscription_v1_subscription_accounts__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/search-models": {
         parameters: {
             query?: never;
@@ -2124,6 +2206,36 @@ export interface components {
             /** Versions */
             versions?: components["schemas"]["VersionOf"][];
         };
+        /** Subscription */
+        Subscription: {
+            /** Accepted */
+            accepted: boolean;
+            /** Installed */
+            installed: boolean;
+            fetching?: components["schemas"]["Fetching"] | null;
+            /** Running */
+            running: boolean;
+            /** Accounts */
+            accounts: components["schemas"]["SubscriptionAccount"][];
+            /** Signing In */
+            signing_in?: string | null;
+            /** Models */
+            models: string[];
+            /** Error */
+            error?: string | null;
+        };
+        /** SubscriptionAccount */
+        SubscriptionAccount: {
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+        };
+        /** SubscriptionSignIn */
+        SubscriptionSignIn: {
+            /** Url */
+            url: string;
+        };
         /** Thread */
         Thread: {
             /** Id */
@@ -2436,6 +2548,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    subscription_v1_subscription_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+        };
+    };
+    remove_subscription_v1_subscription_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+        };
+    };
+    install_subscription_v1_subscription_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+        };
+    };
+    sign_in_subscription_v1_subscription_sign_in__kind__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionSignIn"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_out_subscription_v1_subscription_accounts__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
                 };
             };
             /** @description Validation Error */

@@ -115,8 +115,12 @@ def checks(
         app = f"the app (pid {said.pid}) does not answer"
     local = settings.local_neo4j
     neo4j = "" if local is None or Neo4jHome(local).installed() else "no Neo4j in the app's home"
-    chat = (model_endpoint.KEY_REQUIRED and settings.api_key is None
-            and f"the {settings.provider} API key is empty")
+    chat: str = (model_endpoint.KEY_REQUIRED and settings.api_key is None
+                 and f"the {settings.provider} API key is empty") or ""
+    if settings.provider == "subscription":
+        from graphme import runtime  # heavy: only a subscription needs it
+
+        chat = runtime.subscription_gap(settings)
     viewer = "" if (settings.viewer_directory / "dist").is_dir() else (
         f"no viewer bundle in {settings.viewer_directory}")
     chrome = settings.chrome_executable
