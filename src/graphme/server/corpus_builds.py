@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 
 from graphme.adapters.rendering.hwp_print import HWP_SUFFIXES, as_original
+from graphme.adapters.storage.neo4j_space import modified_at
 from graphme.application.corpus_build import (
     BuildReport,
     BuildStep,
@@ -34,8 +35,41 @@ from graphme.server.jobs import (
     Busy,
     CorpusBuild,
     ExportJob,
+    time_left,
 )
 from graphme.server.previews import Previews
+
+
+class _Waiting:
+    """Documents waiting their turn: those already on this machine first, those a cloud drive
+    keeps online only after -- read while the drive downloads the rest, the readers are not all
+    left waiting on its downloads."""
+
+    def __init__(self, away: Callable[[str], bool], docs: Iterable[str] = ()) -> None:
+        self.away = away
+        self.here: deque[str] = deque()
+        self.fetched: deque[str] = deque()
+        for doc in docs:
+            self.add(doc)
+
+    def add(self, doc: str, *, first: bool = False) -> None:
+        line = self.fetched if self.away(doc) else self.here
+        if first:
+            line.appendleft(doc)
+        else:
+            line.append(doc)
+
+    def take(self) -> str:
+        return self.here.popleft() if self.here else self.fetched.popleft()
+
+    def __len__(self) -> int:
+        return len(self.here) + len(self.fetched)
+
+
+Walk = Callable[[CorpusBuild, Callable[[str], None], Callable[[], bool]], None]
+"""A walk of the folders picked: hands each document on (by its reading's id) as it finds it,
+and stops looking once asked to."""
+NO_DOCUMENT = "no readable document (xlsx, pptx, docx, pdf, hwp, hwpx, eml)"
 
 
 class CorpusBuilds(Previews):
@@ -44,13 +78,14 @@ class CorpusBuilds(Previews):
     def build_corpus(
         self, docs: list[str], source: str, *, put: bool = True, embed: bool = True,
         find: Callable[[CorpusBuild], list[str]] | None = None, empty_done: bool = False,
-        into: str | None = None,
+        into: str | None = None, walk: Walk | None = None,
     ) -> CorpusBuild:
         """Read every document, put them all in the graph space, then join what they name and
         -- when `embed` and an embedding key is set -- embed their passages. Not `put`, the
         build stops before the space: the files are read, and nothing else. `find` gives the
         documents instead, looked for once the build has started: a folder Box Drive lists by
         asking Box takes minutes to walk, and a request that walked it answered nothing.
+        `walk` hands each document on as it finds it instead, and they are read meanwhile.
         `into` is the workspace the caller decided on: Busy when another is open by the time
         the build takes its slot, or when it is a mail workspace."""
         with self.building:
@@ -63,8 +98,10 @@ class CorpusBuilds(Previews):
                 if spaces.item(into)["kind"] == "mail":
                     raise Busy("a mail workspace reads its own mailbox only")
             # No total until the documents are looked through for the files they carry.
+            # The documents given are counted at once; those a walk or a search finds, as found.
             self.build = CorpusBuild(id=uuid.uuid4().hex, kind="build" if put else "read",
-                                     state="reading", source=source)
+                                     state="reading", source=source,
+                                     total=len(dict.fromkeys(docs)))
             self.jobs[self.build.id] = self.build
             self.build_stop = threading.Event()
             # One already being read -- an upload starts at once -- is this build's to stop
@@ -76,12 +113,12 @@ class CorpusBuilds(Previews):
                         if session.state not in STARTABLE:
                             session.stop = self.build_stop
         threading.Thread(target=self._build_then_let_go,
-                         args=(docs, put, embed, find, empty_done), daemon=True).start()
+                         args=(docs, put, embed, find, empty_done, walk), daemon=True).start()
         return self.build
 
     def _build_then_let_go(self, docs: list[str], put: bool, embed: bool,
                            find: Callable[[CorpusBuild], list[str]] | None = None,
-                           empty_done: bool = False) -> None:
+                           empty_done: bool = False, walk: Walk | None = None) -> None:
         """The build, then the copies fetched from a cloud drive for it removed: the space
         records where each one is, and a reader is shown it from there."""
         build = self.build
@@ -101,11 +138,15 @@ class CorpusBuilds(Previews):
                     return
                 if not docs:
                     build.state = "error"
-                    build.error = "no readable document (xlsx, pptx, docx, pdf, hwp, hwpx, eml)"
+                    build.error = NO_DOCUMENT
                     return
-            self._build_corpus(docs, put, embed)
+            if walk is None:
+                self._build_corpus(docs, put, embed)
+            else:
+                self._build_corpus(docs, put, embed, walk)
         finally:
             build.ended_at = time.monotonic()
+            build.remaining = None
             for doc in docs:
                 if doc in self.origins and (copy := self.catalog.get(doc)):
                     shutil.rmtree(Path(copy).parent, ignore_errors=True)
@@ -146,14 +187,19 @@ class CorpusBuilds(Previews):
                             session.state, session.error = "cancelled", CANCELLED
         return self.build
 
-    def _build_corpus(self, docs: list[str], put: bool, embed: bool) -> None:
+    def _build_corpus(self, docs: list[str], put: bool, embed: bool,
+                      walk: Walk | None = None) -> None:
+        """`walk`, when given, finds the documents while the first are already read: each it
+        hands on joins `docs` and the queue."""
         build, stop = self.build, self.build_stop
         # Documents are let in a few at a time: as many as are read at once, and as many again
         # waiting their turn. Letting one in reads its content (is it in the graph already? what
         # files does it carry?), and a cloud drive downloads a file read and keeps it: a whole
         # folder let in at once filled the disk faster than it was read.
-        waiting = deque(dict.fromkeys(docs))
-        given = set(waiting)
+        waiting = _Waiting(lambda doc: bool((path := self.catalog.get(doc))
+                                            and state.online_only(Path(path))),
+                           dict.fromkeys(docs))
+        given = set(docs)
         admitted: list[str] = []
         carried: set[str] = set()
         clouded: set[str] = set()
@@ -162,6 +208,52 @@ class CorpusBuilds(Previews):
         fed = threading.Event()
         window = 2 * self.reading_at_once
         build.total = len(waiting)
+        # A file the space holds, read from the same path and changed at the same time since, is
+        # known without opening it: opening one kept online only downloads it.
+        held_files: dict[str, float | None] = {}
+        if put:
+            try:
+                held_files = self.space().source_stamps()
+            except Exception:  # noqa: BLE001 -- known by content instead
+                held_files = {}
+
+        def unchanged(doc: str) -> bool:
+            path = self.catalog.get(doc)
+            return bool(put and path and path in held_files
+                        and held_files[path] == modified_at(path) is not None)
+        tally = threading.Lock()
+        """Held for `build.total`, counted up by the walk and down by the feed."""
+        walked = threading.Event()
+        walk_failed: list[str] = []
+
+        def arrive(doc: str) -> None:
+            with tally:
+                if doc in given:
+                    return
+                given.add(doc)
+                docs.append(doc)
+                build.total += 1
+                if unchanged(doc):  # known as found: done, never waiting its turn
+                    build.known += 1
+                    return
+            waiting.add(doc)
+
+        def walking() -> None:
+            assert walk is not None
+            try:
+                walk(build, arrive, stop.is_set)
+            except (ValueError, OSError) as error:
+                walk_failed.append(f"cannot be read: {error}")
+            except Exception:  # noqa: BLE001 -- what was found is still read
+                traceback.print_exc(file=sys.stderr)
+                walk_failed.append(f"cannot be read {IN_LOG}")
+            finally:
+                walked.set()
+
+        if walk is None:
+            walked.set()
+        else:
+            threading.Thread(target=walking, daemon=True).start()
 
         giving = threading.Lock()
 
@@ -184,15 +276,24 @@ class CorpusBuilds(Previews):
         def feed() -> None:
             copies = 0  # copies sent to the back in a row: a whole turn of them waits once
             try:
-                while waiting and not stop.is_set():
+                while (waiting or not walked.is_set()) and not stop.is_set():
                     # A document read is given back before another is let in in its place.
                     give_back(d for d in admitted if self.sessions[d].state in FINISHED)
                     give_back_again()
+                    if not waiting:  # the walk has not found the next one yet
+                        walked.wait(0.2)
+                        continue
                     if sum(self.sessions[d].state not in FINISHED for d in admitted) >= window:
                         time.sleep(0.2)
                         continue
-                    doc = waiting.popleft()
+                    doc = waiting.take()
                     path = self.catalog.get(doc)
+                    if unchanged(doc):
+                        with tally:  # the walk counts known files too
+                            build.known += 1
+                        if doc in carried:
+                            build.carried -= 1
+                        continue
                     if path and state.online_only(Path(path)):
                         clouded.add(doc)
                     # A copy of a file being read waits for it: read after, its pages are
@@ -200,7 +301,7 @@ class CorpusBuilds(Previews):
                     if put and path and (held := self.content_hash(doc)) and any(
                             self.sessions[d].state not in FINISHED
                             and self.content_hash(d) == held for d in admitted):
-                        waiting.append(doc)
+                        waiting.add(doc)
                         copies += 1
                         if copies >= len(waiting):
                             copies = 0
@@ -210,8 +311,8 @@ class CorpusBuilds(Previews):
                     # A file whose content the space already holds is not read again: reading
                     # costs a model call a page. A reading alone never asks the space.
                     if put and self.already_in([doc]):
-                        build.known += 1
-                        build.total -= 1
+                        with tally:  # the walk counts known files too
+                            build.known += 1
                         if doc in carried:
                             build.carried -= 1
                         if path:
@@ -227,9 +328,11 @@ class CorpusBuilds(Previews):
                         fresh = [c for c in dict.fromkeys(found) if c not in given
                                  and c not in carried and c not in admitted]
                         carried.update(fresh)
-                        waiting.extendleft(reversed(fresh))
+                        for each in reversed(fresh):
+                            waiting.add(each, first=True)
                         build.carried += len(fresh)
-                        build.total += len(fresh)
+                        with tally:
+                            build.total += len(fresh)
                     if put:
                         self.putting.add(doc)
                     self.start(doc, stop)  # read side by side, under the shared slots
@@ -245,9 +348,9 @@ class CorpusBuilds(Previews):
             # order they finish, so how far it is is how many are read.
             return sum(self.sessions[doc].state in FINISHED for doc in list(admitted))
 
-        def share() -> int:
-            """How far the reading is: each document read is whole, each being read as far as
-            its questions answered, each waiting for a reader not begun."""
+        def share() -> tuple[float, int]:
+            """How far the reading is: documents read -- each being read as far as its
+            questions answered, each waiting for a reader not begun -- of those found so far."""
             def one(doc: str) -> float:
                 session = self.sessions[doc]
                 if session.state in FINISHED:
@@ -255,12 +358,24 @@ class CorpusBuilds(Previews):
                 done, planned = session.progress.counts()
                 return done / planned if planned else 0.0
             let_in = list(admitted)
-            whole = len(let_in) + len(waiting)
-            return int(100 * sum(one(doc) for doc in let_in) / whole) if whole else 100
+            return sum(one(doc) for doc in let_in), len(let_in) + len(waiting)
+
+        began: list[tuple[float, float]] = []
+        """When the reading's pace is taken from, and how many documents were read by then."""
 
         def counted() -> int:
-            build.percent = max(build.percent or 0, share())  # an estimate replaced: no step back
-            return finished()
+            now, (read, found) = time.monotonic(), share()
+            if not began and read > 0:
+                began.append((now, read))
+            # A walk still finding more says the time left so far, never a share: the whole is
+            # not known yet.
+            build.remaining = time_left(began[0] if began else None, now, read, found)
+            # A document the graph holds already counts as done, of every one found.
+            whole = found + build.known
+            build.percent = (max(build.percent or 0,
+                                 int(100 * (read + build.known) / whole) if whole else 100)
+                             if walked.is_set() else None)  # no step back
+            return finished() + build.known
 
         def in_turn(_: Sequence[Path]) -> Iterator[Path]:
             """Each document let in, once it is read -- its file given back to the cloud then;
@@ -306,6 +421,7 @@ class CorpusBuilds(Previews):
             build.state = STEP_STATES[name]
             if name == BuildStep.LINK:  # the reading's total is the build's, as it grows
                 build.total, build.done = total, done
+                build.remaining = None
             else:
                 build.done = counted()
 
@@ -345,6 +461,11 @@ class CorpusBuilds(Previews):
             build.skipped += len(waiting)  # a cancel left them waiting: never let in
             if given_back:
                 threading.Thread(target=state._settle, args=(give_back_again,), daemon=True).start()
+        walked.wait()
+        if walk is not None and not given and not stop.is_set():
+            build.state, build.error = "error", walk_failed[0] if walk_failed else NO_DOCUMENT
+            return
+        build.failed += walk_failed
         # What failed, said by file name -- the server's folders are this machine's, not the
         # reader's; what a cancel passed over is not a failure.
         # Kept beside what was said before the reading: a folder passed over while looking.

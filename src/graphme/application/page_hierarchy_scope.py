@@ -13,8 +13,8 @@ is where the table sits, and its data is already captured elsewhere.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 
 from graphme.application.page_regions import PixelBox, SheetPixelGrid
 from graphme.application.page_units import held_by_a_visual
@@ -33,6 +33,23 @@ class HierarchyScopeUnits:
     page_index: int
     scope_root_id: str
     units: tuple[HierarchyUnit, ...]
+    boxes: Mapping[str, tuple[int, int, int, int]] = field(default_factory=dict)
+    """Where each unit is drawn, in the page's pixels -- not sent: what is asked about the
+    page is decided by it (`side_by_side`)."""
+
+
+def side_by_side(boxes: Iterable[tuple[int, int, int, int]]) -> bool:
+    """Whether two of these boxes stand beside each other on one line: words set in columns or
+    cells, which may be a table or a diagram drawn with no line at all. A page whose units
+    only follow one another down the page holds no figure of words."""
+    found = list(boxes)
+    for at, (x0, y0, x1, y1) in enumerate(found):
+        for a0, b0, a1, b1 in found[at + 1:]:
+            shared = min(y1, b1) - max(y0, b0)
+            lower = min(y1 - y0, b1 - b0)
+            if lower > 0 and shared >= lower / 2 and (x1 <= a0 or a1 <= x0):
+                return True
+    return False
 
 
 MAX_LABEL_CHARS = 200
@@ -164,6 +181,7 @@ def build_placed_scope(
             spaces=spaces if indented else None,
             page_width=page_width,
         ),
+        boxes={entry[0]: entry[2] for entry in entries},
     )
 
 

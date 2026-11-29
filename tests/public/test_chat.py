@@ -241,3 +241,56 @@ def test_a_request_over_the_total_size_is_refused_before_sending(monkeypatch) ->
     monkeypatch.setattr(chat, "MAX_REQUEST_BASE64", 100)
     with pytest.raises(ValueError, match="base64"):
         _ask("messages", MESSAGES, content=[_png_part(Image.new("RGB", (64, 64)))] * 2)
+
+
+def test_the_tokens_each_answer_cost_are_added_up_and_said(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What a build costs is the tokens its answers report: both wires' counts are added up,
+    # cache reads and writes with the input, and said in the log.
+    from graphme.adapters import chat as chat_module
+
+    monkeypatch.setattr(chat_module, "USE", chat_module.Use())
+    monkeypatch.setattr(chat_module, "USE_SAID_EVERY", 0.0)
+    caplog.set_level("INFO", logger="graphme.adapters.chat")
+    answers = {
+        "/v1/chat/completions": {"choices": [{"message": {"content": "ok"}}],
+                                 "usage": {"prompt_tokens": 100, "completion_tokens": 7}},
+        "/v1/messages": {"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+                         "usage": {"input_tokens": 10, "cache_read_input_tokens": 40,
+                                   "cache_creation_input_tokens": 5, "output_tokens": 3}},
+    }
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=answers[request.url.path])))
+
+    for wire in ("chat_completions", "messages"):
+        endpoint = chat_module.Endpoint(wire=wire, base_url="http://127.0.0.1:1/v1",  # type: ignore[arg-type]
+                                        model="invented-model")
+        chat_module.complete(client, endpoint, system="s", content=[{"type": "text", "text": "q"}])
+
+    assert chat_module.USE.calls == 2
+    assert chat_module.USE.input_tokens == 155 and chat_module.USE.output_tokens == 10
+    assert "2 calls" in caplog.text and "155 input tokens" in caplog.text
+
+
+def test_the_calls_are_counted_by_the_step_that_asked(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Which steps cost the calls is the first question about a build's cost.
+    from graphme.adapters import chat as chat_module
+
+    monkeypatch.setattr(chat_module, "USE", chat_module.Use())
+    monkeypatch.setattr(chat_module, "USE_SAID_EVERY", 0.0)
+    caplog.set_level("INFO", logger="graphme.adapters.chat")
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+        200, json={"choices": [{"message": {"content": "{}"}}],
+                   "usage": {"prompt_tokens": 10, "completion_tokens": 1}})))
+    endpoint = chat_module.Endpoint(wire="chat_completions", base_url="http://127.0.0.1:1/v1",
+                                    model="invented-model")
+    for name in ("grouping", "grouping", "outline"):
+        chat_module.complete(client, endpoint, system="s",
+                             content=[{"type": "text", "text": "q"}], schema={}, name=name)
+
+    assert chat_module.USE.steps == {"grouping": [2, 20, 2], "outline": [1, 10, 1]}
+    assert "grouping 2" in caplog.text and "outline 1" in caplog.text
+

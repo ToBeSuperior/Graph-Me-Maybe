@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -127,3 +128,105 @@ def test_a_folder_that_answers_is_listed_without_waiting(
     documents_at(root, skipped=[])
 
     assert waits == []
+
+
+def test_folders_of_installed_code_are_never_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project copied into a drive carries thousands of package folders; none holds a document
+    # of the user's, and each costs a listing asked of the cloud.
+    root = _tree(tmp_path / "Box")
+    for code in ("node_modules/pkg/docs", "__pycache__", "venv/lib/site-packages/pkg"):
+        (root / "a" / code).mkdir(parents=True)
+        (root / "a" / code / "readme.pdf").write_bytes(b"%PDF")
+    listed = _slow(monkeypatch, root, times=0)
+
+    found = documents_at(root, skipped=[])
+
+    assert [p.name for p in found] == ["one.pdf", "three.xlsx", "two.docx"]
+    assert not any(part in path for path in listed
+                   for part in ("node_modules", "__pycache__", "site-packages"))
+
+
+def test_folders_are_listed_side_by_side(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A cloud drive's listing is a wait on the cloud: four sibling folders are asked at once,
+    # or this barrier, which lets them through only together, times out.
+    root = tmp_path / "Box"
+    for name in ("p", "q", "r", "s"):
+        (root / name).mkdir(parents=True)
+        (root / name / f"{name}.pdf").write_bytes(b"%PDF")
+    together = threading.Barrier(4, timeout=3)
+    real = os.scandir
+
+    def scandir(path: Any) -> Any:
+        if Path(path).parent == root:
+            together.wait()
+        return real(path)
+
+    monkeypatch.setattr(ingest.os, "scandir", scandir)
+
+    found = documents_at(root, skipped=[])
+
+    assert [p.name for p in found] == ["p.pdf", "q.pdf", "r.pdf", "s.pdf"]
+
+
+def test_each_document_is_handed_on_as_it_is_found(tmp_path: Path) -> None:
+    root = _tree(tmp_path / "Box")
+    heard: list[str] = []
+
+    documents_at(root, on_document=lambda path: heard.append(path.name))
+
+    assert sorted(heard) == ["one.pdf", "three.xlsx", "two.docx"]
+
+
+def test_a_walk_asked_to_stop_lists_no_further(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _tree(tmp_path / "Box")
+    listed = _slow(monkeypatch, root, times=0)
+
+    documents_at(root, skipped=[], stopped=lambda: bool(listed))
+
+    assert listed == [str(root)]
+
+
+def test_a_source_that_answers_again_is_listed_side_by_side_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # One time-out slows the walk to a folder at a time; folders answering again bring the
+    # side-by-side listing back, and both turns are said in the log.
+    root = tmp_path / "Box"
+    for n in range(12):
+        (root / f"f{n}").mkdir(parents=True)
+        (root / f"f{n}" / f"{n}.pdf").write_bytes(b"%PDF")
+    real = os.scandir
+    pause = threading.Event()
+    active = [0]
+    peak = [0]
+    timed_out = [False]
+    lock = threading.Lock()
+
+    def scandir(path: Any) -> Any:
+        if Path(path) == root and not timed_out[0]:
+            timed_out[0] = True
+            raise OSError(errno.ETIMEDOUT, "Operation timed out", str(path))
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        pause.wait(0.05)
+        with lock:
+            active[0] -= 1
+        return real(path)
+
+    monkeypatch.setattr(ingest.os, "scandir", scandir)
+    monkeypatch.setattr(ingest, "RETRY_DELAYS", (0.0,))
+    monkeypatch.setattr(ingest, "PACE_SECONDS", 0.0)
+    monkeypatch.setattr(ingest, "RECOVER_AFTER", 2)
+    caplog.set_level("INFO", logger="graphme.application.ingest")
+
+    found = documents_at(root, skipped=[])
+
+    assert len(found) == 12
+    assert peak[0] > 1
+    said = caplog.text
+    assert "timed out" in said and "one folder at a time" in said and "side by side again" in said

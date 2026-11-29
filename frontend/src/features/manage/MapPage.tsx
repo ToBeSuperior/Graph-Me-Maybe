@@ -1,17 +1,19 @@
 // The documents of the graph and how they are tied: an arrow from a document to one it cites,
 // thicker the more it names it, and a dashed line between documents that say alike things.
-// Picking one ringed its neighbours; opening it shows its outline. A space of thousands draws
+// Drawn flat (vis) or as a sky in 3D (`graph/Space3D`, loaded only when asked for). Picking one
+// rings its neighbours and opens its own outline graph beside the map. A space of thousands draws
 // its best-linked documents only (the server says how many there are in all).
-import { AlertTriangle, Network as NetworkIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DataSet, Network, type Edge, type Node } from 'vis-network/standalone';
 import { Button, Empty, Skeleton } from '../../components/ui';
+import { OutlineGraph } from '../../graph/OutlineGraph';
 import { EDGE, INTERACTION, PHYSICS, neoEdge, neoNode, paint, tip, wheelAfterClick } from '../../graph/look';
-import { formatOf, shownName, stem } from '../../lib/format';
+import { cn, formatOf, shownName, stem } from '../../lib/format';
 
 import { useT } from '../../lib/i18n';
-import { useCorpusMap } from '../../lib/queries';
+import { useCorpusMap, useDocumentGraph } from '../../lib/queries';
 import { token, useThemeTick } from '../../lib/theme';
 import { FolderDrop } from '../upload/FolderDrop';
 import { PageHeader } from './ManageLayout';
@@ -19,6 +21,18 @@ import { PageHeader } from './ManageLayout';
 /** A document's colour on the map is its format's, as its icon is everywhere else. */
 const FORMAT_FILL: Record<string, string> = { docx: '#8DB4F0', xlsx: '#8DCC93', pptx: '#F4A58A', pdf: '#F08A8A', hwp: '#8CC8EC', hwpx: '#8CC8EC', eml: '#B7A3E8' };
 const OTHER_FILL = '#F79767';
+const Space3D = lazy(() => import('../../graph/Space3D'));
+/** Each format's colour in the 3D sky, as on the legend. */
+const PALETTE = { pdf: FORMAT_FILL.pdf, docx: FORMAT_FILL.docx, xlsx: FORMAT_FILL.xlsx, pptx: FORMAT_FILL.pptx, hwp: FORMAT_FILL.hwp, eml: FORMAT_FILL.eml, other: OTHER_FILL };
+const NO_PAGES: Record<string, number> = {};
+
+type View = '2d' | '3d';
+/** A computer that cannot draw WebGL is shown the flat map only. */
+const DRAWS_3D = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; } })();
+const savedView = (): View => {
+  if (!DRAWS_3D) return '2d';
+  try { return localStorage.getItem('mapView') === '2d' ? '2d' : '3d'; } catch { return '3d'; }
+};
 
 export function MapPage() {
   const t = useT();
@@ -27,13 +41,24 @@ export function MapPage() {
   const { data: map, isPending, isError, error } = useCorpusMap();
   const box = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const [view, setView] = useState<View>(savedView);
+  const [turning, setTurning] = useState(true);
   const net = useRef<Network | null>(null);
   /** The map's nodes, held so a pick repaints them in place. */
   const shownNodes = useRef<DataSet<Node> | null>(null);
   const fills = useMemo(() => new Map((map?.documents ?? []).map((d) => [d.id, FORMAT_FILL[formatOf(d.label)] ?? OTHER_FILL])), [map]);
+  const names = useMemo(() => new Map((map?.documents ?? []).map((d) => [d.id, shownName(d.label)])), [map]);
+  const show = (v: View) => { setView(v); try { localStorage.setItem('mapView', v); } catch { /* storage off */ } };
 
   useEffect(() => {
-    if (!map || !box.current || !map.documents.length) return;
+    if (!picked) return;
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setPicked(null); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [picked]);
+
+  useEffect(() => {
+    if (view !== '2d' || !map || !box.current || !map.documents.length) return;
     const nodes: Node[] = map.documents.map((d) => neoNode(d.id, 'Document', stem(d.label), {
       fill: fills.get(d.id) ?? OTHER_FILL,
       title: tip(`${shownName(d.label)}${d.title ? `\n${d.title}` : ''}\n${t('mentions', d.mentions ?? 0)}`) as unknown as string,
@@ -60,7 +85,7 @@ export function MapPage() {
     net.current = network;
     const unbind = wheelAfterClick(box.current);
     return () => { unbind(); network.destroy(); net.current = null; shownNodes.current = null; };
-  }, [map, fills, tick, t, navigate]);
+  }, [map, fills, tick, t, navigate, view]);
 
   // The picked document filled, the documents tied to it either way ringed.
   useEffect(() => {
@@ -74,8 +99,8 @@ export function MapPage() {
       borderWidth: id === picked || tied.has(id as string) ? 4 : 2,
       color: { background: id === picked ? paint('--accent-6') : fill(id as string), border: id === picked ? ring : tied.has(id as string) ? paint('--rel-similar') : fill(id as string) },
     })));
-    // With the drawing's own deps too: drawn again (theme, language), it is painted again.
-  }, [picked, map, tick, t, fills]);
+    // With the drawing's own deps too: drawn again (theme, language, view), it is painted again.
+  }, [picked, map, tick, t, fills, view]);
 
   const pickedDoc = map?.documents.find((d) => d.id === picked);
   const linkCount = map ? map.links.length + map.similar.length : 0;
@@ -90,15 +115,32 @@ export function MapPage() {
           : !map?.documents.length ? <FolderDrop large />
           : (
             <>
-              <div className="relative min-h-[420px] flex-1 overflow-hidden rounded-xl border border-line bg-subtle">
-                <div ref={box} className="absolute inset-0" />
-                {pickedDoc && (
-                  <div className="absolute top-3 left-3 flex max-w-[calc(100%-24px)] items-center gap-2 rounded-lg border border-line bg-panel/95 px-3 py-2 shadow-pop backdrop-blur">
-                    <NetworkIcon className="size-4 shrink-0 text-accent" />
-                    <span className="truncate text-sm font-medium">{shownName(pickedDoc.label)}</span>
-                    <Button size="sm" variant="primary" onClick={() => navigate(`/manage/docs/${encodeURIComponent(pickedDoc.id)}`)}>{t('openOutline')}</Button>
+              <div className="flex min-h-[420px] flex-1 gap-3">
+                <div className={cn('relative min-w-0 flex-1 overflow-hidden rounded-xl border border-line', view === '3d' ? 'bg-[#00000d]' : 'bg-subtle')}>
+                  {view === '2d' ? <div ref={box} className="absolute inset-0" />
+                    : (
+                      <Suspense fallback={<Skeleton className="absolute inset-0" />}>
+                        <Space3D map={map} palette={PALETTE} names={names} picked={picked} onPick={setPicked} turning={turning && !picked} onTouch={() => setTurning(false)} />
+                      </Suspense>
+                    )}
+                  <div className="absolute top-3 right-3 flex items-center gap-2">
+                    {view === '3d' && (
+                      <button className={cn('h-7 rounded-md px-2.5 text-xs font-medium backdrop-blur', turning ? 'bg-white/15 text-white' : 'bg-white/5 text-white/60 hover:text-white')}
+                        aria-pressed={turning} onClick={() => setTurning(!turning)}>{t('mapTurn')}</button>
+                    )}
+                    <div className={cn('flex rounded-lg p-0.5', view === '3d' ? 'bg-white/10 backdrop-blur' : 'bg-surface')} role="group" aria-label={t('mapView')}>
+                      {(['2d', '3d'] as const).map((v) => (
+                        <button key={v} aria-pressed={view === v} disabled={v === '3d' && !DRAWS_3D} onClick={() => show(v)}
+                          className={cn('h-7 rounded-md px-2.5 font-mono text-xs font-medium uppercase',
+                            view === v ? (v === '3d' ? 'bg-white/20 text-white' : 'bg-panel text-fg shadow-sm') : view === '3d' ? 'text-white/60 hover:text-white' : 'text-muted hover:text-fg')}>
+                          {v}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                )}
+                </div>
+                {pickedDoc && <DocumentBeside key={pickedDoc.id} id={pickedDoc.id} name={shownName(pickedDoc.label)} title={pickedDoc.title ?? null}
+                  fill={fills.get(pickedDoc.id) ?? OTHER_FILL} onClose={() => setPicked(null)} />}
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
                 <span className="inline-flex items-center gap-1.5"><i className="inline-block h-0.5 w-5 bg-cites" />{t('legendCites')}</span>
@@ -106,11 +148,36 @@ export function MapPage() {
                 {Object.entries(FORMAT_FILL).map(([f, c]) => (
                   <span key={f} className="inline-flex items-center gap-1 font-mono uppercase"><i className="inline-block size-2.5 rounded-full" style={{ background: c }} />{f}</span>
                 ))}
-                <span className="text-faint">{t('mapHint')}</span>
+                <span className="text-faint">{t(view === '3d' ? 'mapHint3d' : 'mapHint')}</span>
               </div>
             </>
           )}
       </div>
     </div>
+  );
+}
+
+/** The picked document's own outline graph, opening beside the map as if drawn near. */
+function DocumentBeside({ id, name, title, fill, onClose }: { id: string; name: string; title: string | null; fill: string; onClose: () => void }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const graph = useDocumentGraph(id);
+  return (
+    <aside className="planet-in flex w-[46%] min-w-[320px] flex-col gap-3 rounded-xl border border-line bg-panel p-4 shadow-pop">
+      <div className="flex items-start gap-3">
+        <i className="mt-1 inline-block size-3 shrink-0 rounded-full" style={{ background: fill, boxShadow: `0 0 12px 2px ${fill}` }} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold">{name}</div>
+          {title && <div className="truncate text-xs text-muted">{title}</div>}
+        </div>
+        <Button size="sm" variant="primary" onClick={() => navigate(`/manage/docs/${encodeURIComponent(id)}`)}>{t('openOutline')}</Button>
+        <Button size="icon-sm" variant="ghost" aria-label={t('close')} onClick={onClose}><X className="size-4" /></Button>
+      </div>
+      <div className="min-h-0 flex-1">
+        {graph.data ? <OutlineGraph graph={graph.data} pages={NO_PAGES} onPick={() => {}} frame={null} picked={null} />
+          : graph.isError ? <Empty icon={<AlertTriangle className="size-5" />} title={t('dbUnreachable')}>{(graph.error as Error).message}</Empty>
+          : <Skeleton className="h-full" />}
+      </div>
+    </aside>
   );
 }

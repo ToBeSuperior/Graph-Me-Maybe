@@ -182,9 +182,22 @@ class CorpusBuild:
     nothing (embedding alone)."""
     looked: int = 0
     """Documents found so far while the folders picked are looked through."""
+    remaining: float | None = None
+    """Seconds the reading is expected to take still (`time_left`); None until it can be told."""
     error: str | None = None
     started_at: float = field(default_factory=time.monotonic)
     ended_at: float | None = None
+
+
+def time_left(began: tuple[float, float] | None, now: float, read: float,
+              found: int) -> float | None:
+    """Seconds the reading still takes at the pace it has kept since `began` (when, and how
+    many documents had been read then): documents read a second -- one being read counts as far
+    as it has come -- over the `found` so far not read yet. A walk still finding more adds to
+    what is left, never to the pace. None before it has moved."""
+    if began is None or read <= began[1]:
+        return None
+    return round((now - began[0]) * (found - read) / (read - began[1]))
 
 
 def elapsed(started_at: float | None, ended_at: float | None) -> float | None:

@@ -227,6 +227,7 @@ def test_a_scope_stops_walking_once_it_holds_too_many_files(
         return real(here, *args)
 
     monkeypatch.setattr(ingest, "_listed", counted)
+    monkeypatch.setattr(ingest, "LISTERS", 1)  # one at a time: what is in flight is not counted
 
     said = client.post("/v1/scope", json={"paths": [str(tmp_path)]})
 

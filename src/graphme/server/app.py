@@ -1483,25 +1483,27 @@ def create_app(
                     raise HTTPException(400, f"cannot be read: {each}") from error
                 wheres.append(where)
 
-            def found(build: CorpusBuild) -> list[str]:
+            def walk(build: CorpusBuild, arrive: Callable[[str], None],
+                     stopped: Callable[[], bool]) -> None:
                 # Walked once the build has started, never inside the request: Box Drive lists
-                # a folder by asking Box, and a large one takes minutes. One that will not list
-                # is passed over and said; the rest is read.
+                # a folder by asking Box, and a large one takes minutes. Each document is read
+                # as it is found; one folder that will not list is passed over and said.
                 skipped: list[Path] = []
-                paths: list[Path] = []
                 for where in wheres:
-                    before = len(paths)
+                    if stopped():
+                        break
+                    before = build.looked
 
                     def counted(n: int, before: int = before) -> None:
                         build.looked = before + n
 
-                    paths += documents_at(where, skipped=skipped, on_found=counted)
+                    documents_at(where, skipped=skipped, on_found=counted, stopped=stopped,
+                                 on_document=lambda path: arrive(demo.open_path(str(path))))
                 build.failed += [f"{p.name}: the folder did not list in time -- not read"
                                  for p in skipped]
-                return list(dict.fromkeys(demo.open_path(str(path)) for path in paths))
 
             source = str(wheres[0]) if request.folder else ", ".join(w.name for w in wheres)
-            return started(demo.build_corpus([], source, embed=request.embed, find=found),
+            return started(demo.build_corpus([], source, embed=request.embed, walk=walk),
                            response)
         return started(demo.build_corpus(held(request.files), "", embed=request.embed), response)
 

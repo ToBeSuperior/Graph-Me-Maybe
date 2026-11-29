@@ -50,6 +50,8 @@ class FakeSpace:
         """content hash -> document id"""
         self.deleted: list[list[str]] = []
         self.relocated: list[tuple[str, str]] = []
+        self.stamps: dict[str, float | None] = {}
+        """file path -> the modification time it had when read"""
         self.asked: list[list[str] | None] = []
         """The documents each export asked for; None is all."""
         self.documents: list[dict[str, Any]] = []
@@ -113,6 +115,9 @@ class FakeSpace:
 
     def source_paths(self) -> dict[str, str]:
         return {i: path for i, path in self.paths.items() if i in self.held}
+
+    def source_stamps(self) -> dict[str, float | None]:
+        return dict(self.stamps)
 
     def files(self, ids: Any) -> dict[str, str]:
         return {i: self.held[i] for i in ids if i in self.held}

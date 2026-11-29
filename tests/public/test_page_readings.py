@@ -143,8 +143,9 @@ def test_an_edited_page_is_the_only_page_asked_again(tmp_path: Path) -> None:
     again = _Model()
     built = _builder(again, tmp_path).build(_pdf(source, edited), DocumentFormat.PDF)
 
-    for question in ("figures", "outline", "references"):
+    for question in ("outline", "references"):
         assert again.by(question) == {2}, question
+    assert again.count("figures") == 0  # pages of words alone: no figure to ask about
     assert again.runs and all(2 in run for run in again.runs)  # only runs holding the edit
     assert again.count("headings") == 1
     # The two page breaks beside the edited page, each read as a break always is.
@@ -182,7 +183,7 @@ def test_a_new_reading_rule_asks_every_page_again(tmp_path: Path,
     again = _Model()
     _builder(again, tmp_path).build(source, DocumentFormat.PDF)
 
-    for question in ("figures", "outline", "references"):
+    for question in ("outline", "references"):
         assert again.by(question) == {1, 2, 3}, question
     assert again.runs == first.runs
     assert again.count("headings") == 1
@@ -529,3 +530,43 @@ def test_readings_of_a_build_that_never_finished_are_kept_for_its_retry(
     assert readings.get("k-cut") is not None  # a retry pays nothing again
     assert readings.get("k-long-ago") is None
     assert not (tmp_path / f"{'4' * 64}.building").exists()
+
+
+def test_figures_are_asked_only_of_a_page_that_draws_something(tmp_path: Path) -> None:
+    # A figure is a picture, a table, a chart -- or, in a PDF, a diagram drawn in lines.
+    # A page of words alone has nothing to group, and is not asked.
+    document = pymupdf.open()
+    for row, line in enumerate(PAGES[0]):
+        document.new_page(width=595, height=842) if row == 0 else None
+        document[0].insert_text((72, 90 + 40 * row), line, fontsize=12)
+    drawn = document.new_page(width=595, height=842)
+    drawn.insert_text((72, 90), "Figure 1. The lantern's parts", fontsize=12)
+    drawn.draw_rect(pymupdf.Rect(100, 150, 300, 300))  # a frame
+    drawn.draw_line(pymupdf.Point(300, 225), pymupdf.Point(400, 225))  # an arrow out of it
+    drawn.insert_text((410, 230), "handle", fontsize=10)
+    source = tmp_path / "lantern.pdf"
+    document.save(source)
+
+    model = _Model()
+    _builder(model, tmp_path).build(source, DocumentFormat.PDF)
+
+    assert model.by("figures") == {2}
+    assert model.by("outline") == {1, 2}
+
+
+def test_words_set_side_by_side_are_asked_as_a_possible_figure(tmp_path: Path) -> None:
+    # An agenda set in two columns with no rule drawn is a table of words alone: it is asked.
+    document = pymupdf.open()
+    page = document.new_page(width=595, height=842)
+    for row, (time, item) in enumerate([("14:00", "Opening and introductions"),
+                                        ("14:30", "Lantern safety walkthrough"),
+                                        ("15:30", "Questions")]):
+        page.insert_text((72, 120 + 30 * row), time, fontsize=11)
+        page.insert_text((220, 120 + 30 * row), item, fontsize=11)
+    source = tmp_path / "agenda.pdf"
+    document.save(source)
+
+    model = _Model()
+    _builder(model, tmp_path).build(source, DocumentFormat.PDF)
+
+    assert model.by("figures") == {1}

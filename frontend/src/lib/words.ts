@@ -28,6 +28,14 @@ const ko = {
     const s = Math.round(seconds), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
     return [h && `${h}시간`, (h || m) && `${m}분`, `${s % 60}초`].filter(Boolean).join(' ');
   },
+  left: (seconds: number) => {
+    const m = Math.round(seconds / 60), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+    return m < 1 ? '1분 안에 끝남' : `약 ${[d && `${d}일`, h && `${h}시간`, !d && m % 60 && `${m % 60}분`].filter(Boolean).join(' ')} 남음`;
+  },
+  leftSoFar: (seconds: number) => {
+    const m = Math.round(seconds / 60), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+    return `최소 약 ${m < 1 ? '1분' : [d && `${d}일`, h && `${h}시간`, !d && m % 60 && `${m % 60}분`].filter(Boolean).join(' ')} 남음`;
+  },
   dbUnreachable: '그래프 DB에 연결할 수 없습니다',
   dbStarting: '그래프 DB를 준비하는 중',
   close: '닫기',
@@ -287,7 +295,10 @@ const ko = {
   mapTitle: '문서 연결',
   mapSummary: (docs: number, links: number) => `문서 ${docs}개 · 연결 ${links}개`,
   mapCapped: (shown: number, total: number) => `연결이 많은 문서 ${shown}개만 그렸습니다 (전체 ${total}개)`,
-  mapHint: '클릭하면 연결된 문서가 표시되고, 더블클릭하면 문서를 엽니다',
+  mapHint: '누르면 오른쪽에 그 문서의 그래프가 열리고, 더블클릭하면 문서를 엽니다',
+  mapHint3d: '누르면 오른쪽에 그 문서의 그래프가 열립니다 · 끌어서 돌리고 휠로 다가갑니다',
+  mapView: '보기',
+  mapTurn: '회전',
   mapCites: (n: number) => `인용 ${n}`,
   mentions: (n: number) => `다른 문서 ${n}개를 언급`,
   matchedBy: (how: string) => `찾은 방법: ${how}`,
@@ -611,6 +622,14 @@ const en: Words = {
     const s = Math.round(seconds), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
     return [h && `${h}h`, (h || m) && `${m}m`, `${s % 60}s`].filter(Boolean).join(' ');
   },
+  left: (seconds) => {
+    const m = Math.round(seconds / 60), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+    return m < 1 ? 'under a minute left' : `about ${[d && `${d}d`, h && `${h}h`, !d && m % 60 && `${m % 60}m`].filter(Boolean).join(' ')} left`;
+  },
+  leftSoFar: (seconds) => {
+    const m = Math.round(seconds / 60), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+    return `at least ${m < 1 ? '1m' : [d && `${d}d`, h && `${h}h`, !d && m % 60 && `${m % 60}m`].filter(Boolean).join(' ')} left`;
+  },
   dbUnreachable: 'Cannot reach the graph DB',
   dbStarting: 'Preparing the graph DB',
   close: 'Close',
@@ -865,7 +884,10 @@ const en: Words = {
   mapTitle: 'Links',
   mapSummary: (docs, links) => `${docs} documents · ${links} links`,
   mapCapped: (shown, total) => `Showing the ${shown} best-linked of ${total} documents`,
-  mapHint: 'Click to see its links, double-click to open',
+  mapHint: 'Click to open its graph beside, double-click to open it',
+  mapHint3d: 'Click a document to open its graph beside · drag to turn, scroll to draw near',
+  mapView: 'View',
+  mapTurn: 'Turn',
   mapCites: (n) => `cites ${n}`,
   mentions: (n) => `names ${n} other document${n === 1 ? '' : 's'}`,
   matchedBy: (how) => `Matched by: ${how}`,

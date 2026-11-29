@@ -19,6 +19,7 @@ from PIL import Image
 
 from graphme.adapters.rendering.browser_office import RenderedPage
 from graphme.adapters.rendering.page_renderer import RendersPages
+from graphme.adapters.rendering.pdf_pages import page_ink
 from graphme.adapters.vision.carried_outline import Carried, Placements
 from graphme.application.outline_join import (
     JOIN_READINGS,
@@ -32,6 +33,7 @@ from graphme.application.page_hierarchy_scope import (
     HierarchyScopeUnits,
     build_placed_scope,
     build_sheet_scope,
+    side_by_side,
 )
 from graphme.application.page_readings import (
     PageReadings,
@@ -47,7 +49,7 @@ from graphme.application.unit_placement import (
     NormalizedBoxPlacer,
     UnitPlacer,
 )
-from graphme.application.visual_crops import leads_a_figure, read_node_crop
+from graphme.application.visual_crops import VISUAL_TYPES, leads_a_figure, read_node_crop
 from graphme.domain.enums import FLOW_FORMATS, DocumentFormat, NodeType
 from graphme.domain.models import (
     ExtractedDocument,
@@ -167,6 +169,9 @@ class RenderedHierarchyScopeProvider:
         held = held_by_a_visual(extracted)  # once a pass, not once a page
         pages = self._pages(source_path, document_format)
         home = flow_pages(extracted, pages, document_format)
+        # A PDF draws a diagram in lines, which never become units: its pages are asked when
+        # they draw something even with no picture among their units.
+        drawn = page_ink(Path(source_path)) if document_format is DocumentFormat.PDF else {}
 
         self._progress.plan("figures", len(pages))
 
@@ -181,6 +186,13 @@ class RenderedHierarchyScopeProvider:
             if not isinstance(asked, tuple):
                 return ()
             scope, shown, crops = asked
+            # A figure is a picture, a table or a chart, lines a PDF draws, or words set side
+            # by side: a page with none of them has nothing to group, and is not asked. A
+            # sheet is cells side by side throughout, and is always asked.
+            if (document_format is not DocumentFormat.XLSX and not drawn.get(page.index)
+                    and not any(unit.node_type in VISUAL_TYPES for unit in scope.units)
+                    and not side_by_side(scope.boxes.values())):
+                return ()
             request = self._request(extracted, scope)
             try:
                 answered, _ = remembered(

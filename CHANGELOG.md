@@ -5,6 +5,44 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-11-29
+
+### Added
+
+- The links map can be drawn in 3D as a sky that turns slowly until you take hold of it: each document a body whose shape and colour
+  say its format (a ringed planet for PDF, a glass cube for Excel, a cut gem for PowerPoint, and so
+  on), light running along each citation, the best-linked documents named. It is the default where the computer can
+  draw WebGL; 2D stays one click away and is remembered. Picking a document, in 2D or 3D, opens
+  its own outline graph beside the map, and in 3D the camera flies to it, its neighbours are
+  named and unrelated documents fade. The 3D view stops drawing when idle or hidden, so it costs
+  nothing at rest.
+
+- While a build reads, the app says about how long it still has to go, told from its pace since
+  every document was found.
+
+- The server's log says every minute how many model calls and tokens it has used since it
+  started, as the answers report them.
+
+### Changed
+
+- A page with no picture, table or chart, no lines drawn (PDF) and no words set side by side is
+  no longer asked which of its parts form one figure: there is nothing to group. Worksheets are
+  always asked.
+- A folder build starts reading documents as soon as it finds them, instead of after the whole
+  folder has been looked through; a cloud drive's large folder no longer shows nothing for minutes.
+- Folders are looked through several at a time, so a cloud drive (Box Drive, Google Drive) that
+  answers each folder slowly is walked several times faster.
+- A build reads the files already on this computer first, and those a cloud drive keeps online
+  only after, so its readers are not all left waiting on the drive's downloads.
+- A file the graph already holds, read from the same place and not changed since, is passed
+  over without being opened: on a cloud drive, a rebuild no longer downloads every file again.
+- Folders of installed code (`node_modules`, `__pycache__`, `site-packages`,
+  `bower_components`) are not looked into: they hold no documents of yours.
+
+### Fixed
+
+- Cancelling a build while it is still looking through a folder stops it.
+
 ## [0.2.4] - 2026-11-24
 
 ### Fixed

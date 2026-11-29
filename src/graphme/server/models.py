@@ -150,6 +150,9 @@ class BuildState(_Model):
     reads nothing."""
     looked: int = 0
     """Documents found so far while the folders picked are looked through."""
+    remaining: float | None = None
+    """Seconds the reading is expected to take still, at its pace since every document was
+    found; None until that can be told, and once the reading is over."""
     error: str | None = None
     elapsed: float | None = None
     """Seconds the job has taken: still counting while it runs."""

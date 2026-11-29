@@ -36,7 +36,9 @@ function StatusPill() {
             : [build!.state === 'reading' && build!.percent != null ? t('pillBuildingPercent', build!.percent)
               : build!.total ? t('pillBuilding', build!.done, build!.total)
               : build!.looked ? t('lookingFolders', build!.looked) : t('pillLooking'),
-              build!.elapsed != null && t('took', build!.elapsed)].filter(Boolean).join(' · '))
+              // Still finding documents, the time left can only grow: said as at least.
+              build!.remaining != null ? t(build!.percent == null ? 'leftSoFar' : 'left', build!.remaining)
+                : build!.elapsed != null && t('took', build!.elapsed)].filter(Boolean).join(' · '))
           : map ? t('pillCounts', map.total, links) : t('pillNoDb')}
       </button>
     </Tip>

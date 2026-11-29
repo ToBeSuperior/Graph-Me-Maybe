@@ -234,6 +234,13 @@ class Neo4jGraphSpace:
             "RETURN d.id AS id, d.source_path AS path")
         return {record["id"]: record["path"] for record in records}
 
+    def source_stamps(self) -> dict[str, float | None]:
+        """Every file a document was read from, with the modification time it had then."""
+        records, _, _ = self._query(
+            "MATCH (d:Document) WHERE d.source_path IS NOT NULL "
+            "RETURN d.source_path AS path, d.modified_at AS modified")
+        return {record["path"]: record["modified"] for record in records}
+
     def relocate(self, content_hash: str, source_path: str) -> None:
         self._query(
             "MATCH (d:Document {content_hash: $hash}) SET d.source_path = $path",

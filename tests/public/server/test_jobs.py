@@ -1,6 +1,7 @@
 """Jobs over HTTP: started with 202 and an id, polled, cancelled, and their files fetched."""
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from pathlib import Path
@@ -233,3 +234,148 @@ def test_a_build_says_how_long_it_took_and_stops_counting_when_done(
     time.sleep(0.05)
     assert client.get(f"/v1/jobs/{job['id']}").json()["elapsed"] == took
     assert client.get("/v1/jobs").json()[0]["elapsed"] == took
+
+
+def test_a_folder_is_read_while_it_is_still_being_walked(
+    demo: Demo, space: FakeSpace, client: TestClient, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cloud drive lists a large folder for minutes: what is found is read meanwhile, and a
+    cancel stops the walk itself."""
+    from graphme.application import ingest
+
+    folder = tmp_path / "Box"
+    (folder / "early").mkdir(parents=True)
+    (folder / "late").mkdir()
+    (folder / "early" / "a.docx").write_bytes(b"a")
+    (folder / "late" / "b.docx").write_bytes(b"b")
+    held = threading.Event()
+    real = ingest.os.scandir
+
+    def scandir(path: Any) -> Any:
+        if Path(path).name == "late":
+            held.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(ingest.os, "scandir", scandir)
+    read: list[str] = []
+
+    def run(session: Any) -> None:
+        name = Path(session.source).name
+        read.append(name)
+        read_as(hashlib.sha256(name.encode()).hexdigest()[:8], name)(session)
+
+    demo._run = run  # type: ignore[method-assign]
+
+    job = client.post("/v1/jobs/build", json={"folder": str(folder)}).json()
+
+    assert until(lambda: read == ["a.docx"]), read  # read before "late" has listed
+    client.post(f"/v1/jobs/{job['id']}/cancel")
+    held.set()
+    assert _settled(client, job["id"])["state"] == "cancelled"
+    assert read == ["a.docx"]
+
+
+def test_a_file_the_graph_holds_unchanged_at_its_path_is_not_opened(
+    demo: Demo, space: FakeSpace, client: TestClient, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening a file a cloud drive keeps online only downloads it: one the graph already holds
+    at that path, changed at the same time, is known by that alone."""
+    from graphme.adapters.storage.neo4j_space import modified_at
+    from graphme.server import state
+
+    folder = tmp_path / "Box"
+    folder.mkdir()
+    (folder / "held.docx").write_bytes(b"held")
+    (folder / "new.docx").write_bytes(b"new")
+    space.stamps[str(folder / "held.docx")] = modified_at(folder / "held.docx")
+    hashed: list[str] = []
+    real = state.content_hash
+
+    def content_hash(path: Path) -> str | None:
+        hashed.append(Path(path).name)
+        return real(path)
+
+    monkeypatch.setattr(state, "content_hash", content_hash)
+    read: list[str] = []
+
+    def run(session: Any) -> None:
+        name = Path(session.source).name
+        read.append(name)
+        read_as(hashlib.sha256(name.encode()).hexdigest()[:8], name)(session)
+
+    demo._run = run  # type: ignore[method-assign]
+
+    job = client.post("/v1/jobs/build", json={"folder": str(folder)}).json()
+
+    said = _settled(client, job["id"])
+    assert said["state"] == "done" and said["known"] == 1
+    assert read == ["new.docx"] and "held.docx" not in hashed
+
+
+def test_files_already_on_this_machine_are_read_before_those_a_drive_must_fetch(
+    demo: Demo, space: FakeSpace, client: TestClient, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from graphme.server import state
+
+    folder = tmp_path / "Box"
+    folder.mkdir()
+    for name in ("a-cloud.docx", "b-cloud.docx", "c-here.docx"):
+        (folder / name).write_bytes(name.encode())
+    monkeypatch.setattr(state, "online_only", lambda path: "cloud" in Path(path).name)
+    demo.reading_at_once = 1
+    read: list[str] = []
+
+    def run(session: Any) -> None:
+        name = Path(session.source).name
+        read.append(name)
+        read_as(hashlib.sha256(name.encode()).hexdigest()[:8], name)(session)
+
+    demo._run = run  # type: ignore[method-assign]
+    names = ("a-cloud.docx", "b-cloud.docx", "c-here.docx")
+    docs = [demo.open_path(str(folder / n)) for n in names]
+
+    job = demo.build_corpus(docs, "Box")
+
+    assert _settled(client, job.id)["state"] == "done"
+    assert read[0] == "c-here.docx"
+
+
+def test_a_held_file_is_counted_as_known_and_done_once_the_walk_finds_it(
+    demo: Demo, space: FakeSpace, client: TestClient, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What is left to read is said right from the walk: a file the graph holds unchanged is not
+    counted as waiting until its turn comes."""
+    from graphme.adapters.storage.neo4j_space import modified_at
+
+    folder = tmp_path / "Box"
+    (folder / "later").mkdir(parents=True)
+    for name in ("a-new.docx", "b-new.docx", "c-new.docx", "d-new.docx"):
+        (folder / name).write_bytes(name.encode())
+    held_file = folder / "later" / "e-held.docx"  # found after the four, behind them in turn
+    held_file.write_bytes(b"held")
+    space.stamps[str(held_file)] = modified_at(held_file)
+    demo.reading_at_once = 1
+    held = threading.Event()
+
+    def run(session: Any) -> None:
+        held.wait(5)
+        name = Path(session.source).name
+        read_as(hashlib.sha256(name.encode()).hexdigest()[:8], name)(session)
+
+    demo._run = run  # type: ignore[method-assign]
+
+    job = client.post("/v1/jobs/build", json={"folder": str(folder)}).json()
+
+    def said() -> dict[str, Any]:
+        return dict(client.get(f"/v1/jobs/{job['id']}").json())
+
+    assert until(lambda: said()["looked"] == 5)
+    assert until(lambda: said()["known"] == 1), said()  # while the first is still being read
+    # The graph holding it is as good as having read it: counted among the done, of all found.
+    assert until(lambda: said()["total"] == 5 and said()["done"] == 1), said()
+    held.set()
+    assert _settled(client, job["id"])["state"] == "done"

@@ -591,6 +591,19 @@ test('a build and a reading say how long they have taken', async ({ page }) => {
   await expect(page.getByText('읽는 중 · 63% — 개요 12/40 · 1분 5초')).toBeVisible();
 });
 
+test('a build under way says how long its reading is expected to take still', async ({ page }) => {
+  await fakeApi(page, { jobs: [{ ...BUILD, percent: 12, elapsed: 600, remaining: 98_000 }] });
+  await page.goto('/manage');
+  await expect(page.getByText('그래프 만드는 중 12% · 약 1일 3시간 남음')).toBeVisible();
+  await expect(page.getByText('10분 0초 · 약 1일 3시간 남음', { exact: true })).toBeVisible();
+});
+
+test('a build still finding documents says the time left as at least', async ({ page }) => {
+  await fakeApi(page, { jobs: [{ ...BUILD, percent: null, looked: 900, done: 10, total: 900, elapsed: 300, remaining: 5_400 }] });
+  await page.goto('/manage');
+  await expect(page.getByText('최소 약 1시간 30분 남음').first()).toBeVisible();
+});
+
 test('a page whose original is gone says so instead of a broken picture', async ({ page }) => {
   await fakeApi(page, { gone: true });
   await page.goto('/manage/docs/f1?demo=1');
@@ -1152,4 +1165,18 @@ test('a file gone from a watched folder is deleted from the graph only once conf
   await dialog.getByRole('button', { name: 'Delete document' }).click();
   await expect.poll(() => fake.deletedDocs).toEqual(['proc']);
   await expect(page.getByText('1 missing')).toHaveCount(0);
+});
+
+test('the links map opens as a sky in 3D, and a flat map chosen stays chosen', async ({ page }) => {
+  await fakeApi(page);
+  await page.goto('/manage/map');
+  const view = page.getByRole('group', { name: '보기' });
+  await expect(view.getByRole('button', { name: '3d' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '회전' })).toHaveAttribute('aria-pressed', 'true');
+
+  await view.getByRole('button', { name: '2d' }).click();
+  await expect(page.getByRole('button', { name: '회전' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('group', { name: '보기' }).getByRole('button', { name: '2d' })).toHaveAttribute('aria-pressed', 'true');
 });

@@ -8,6 +8,9 @@ the messages wire translates it here, and nowhere else.
 from __future__ import annotations
 
 import base64
+import logging
+import threading
+import time
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
@@ -28,6 +31,51 @@ MAX_IMAGE_BASE64 = 5 * 1024 * 1024
 """What the Messages API takes for one image: pixels on a side, and base64 characters."""
 MANY_IMAGES = 20
 MANY_IMAGES_SIDE = 2000
+USE_SAID_EVERY = 60.0
+"""How often, in seconds, the tokens spent so far are said in the log."""
+
+_log = logging.getLogger(__name__)
+
+
+class Use:
+    """The calls and tokens the answers reported since the server started -- input counting
+    cache reads and writes -- said in the log every `USE_SAID_EVERY` seconds: what a build
+    costs, on any provider."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.calls = self.input_tokens = self.output_tokens = 0
+        self.steps: dict[str, list[int]] = {}
+        """Each asking step's [calls, input tokens, output tokens], by the answer's schema name."""
+        self.said = 0.0
+
+    def add(self, model: str, usage: Any, step: str = "answer") -> None:
+        if not isinstance(usage, dict):
+            usage = {}
+        took_in = sum(int(usage.get(k) or 0) for k in (
+            "prompt_tokens", "input_tokens", "cache_read_input_tokens",
+            "cache_creation_input_tokens"))
+        took_out = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+        with self.lock:
+            self.calls += 1
+            self.input_tokens += took_in
+            self.output_tokens += took_out
+            tally = self.steps.setdefault(step, [0, 0, 0])
+            tally[0] += 1
+            tally[1] += took_in
+            tally[2] += took_out
+            due = time.monotonic() - self.said >= USE_SAID_EVERY
+            if due:
+                self.said = time.monotonic()
+                said = (self.calls, self.input_tokens, self.output_tokens)
+                steps = ", ".join(f"{name} {calls} ({took // 1000}k in)" for name, (calls, took, _)
+                                  in sorted(self.steps.items(), key=lambda kv: -kv[1][0]))
+        if due:
+            _log.info("model use since start: %d calls, %d input tokens, %d output tokens "
+                      "(%s); by step: %s", *said, model, steps)
+
+
+USE = Use()
 """Past `MANY_IMAGES` in one request, the Messages API takes each at most this on a side."""
 MAX_IMAGES = 100
 MAX_REQUEST_BASE64 = 32 * 1024 * 1024
@@ -146,7 +194,9 @@ def complete(
         response = client.post(f"{base}/messages", headers=headers,
                                json=_messages_body(endpoint.model, system, content, schema))
         response.raise_for_status()
-        return _messages_text(response)
+        text = _messages_text(response)
+        USE.add(endpoint.model, response.json().get("usage"), name)
+        return text
     body: dict[str, Any] = {
         "model": endpoint.model,
         "messages": [
@@ -170,6 +220,7 @@ def complete(
         raise Refused(f"{MALFORMED} (finish_reason=content_filter)")
     if not isinstance(text, str):
         raise RuntimeError(MALFORMED)
+    USE.add(endpoint.model, response.json().get("usage"), name)
     return text
 
 

@@ -157,7 +157,7 @@ def install(command: list[str], *, home: Path | None = None, platform: str = sys
             with reg.CreateKey(reg.HKEY_CURRENT_USER, verb) as key:
                 reg.SetValueEx(key, "", 0, reg.REG_SZ, name)
                 # Lets the verb show for several picked at once; a plain command verb still
-                # starts once per file, so each picked file opens a window of its own.
+                # starts once per file, and `ask_window.collect` gathers them into one window.
                 reg.SetValueEx(key, "MultiSelectModel", 0, reg.REG_SZ, "Player")
             with reg.CreateKey(reg.HKEY_CURRENT_USER, verb + r"\command") as key:
                 reg.SetValueEx(key, "", 0, reg.REG_SZ, line)

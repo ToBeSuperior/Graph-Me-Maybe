@@ -1035,12 +1035,8 @@ export interface paths {
         put?: never;
         /**
          * Scope
-         * @description Files and folders on this machine as documents of the graph, found by their
-         *     content. `workspace` is the one holding most of the files (the open one wins a tie),
-         *     `document_ids` those it holds; `missing` the files no workspace holds, `elsewhere`
-         *     those another workspace holds (never built), and `build_into` where a missing file
-         *     may be built: that workspace, else the open one, never a mail workspace. More than
-         *     MAX_SCOPE_FILES files is a 400.
+         * @description Files and folders on this machine as documents of the graph (`Demo.scope_of`).
+         *     More than MAX_SCOPE_FILES files is a 400.
          */
         post: operations["scope_v1_scope_post"];
         delete?: never;
@@ -1551,6 +1547,8 @@ export interface components {
              * @default 0
              */
             looked: number;
+            /** Remaining */
+            remaining?: number | null;
             /** Error */
             error?: string | null;
             /** Elapsed */

@@ -78,9 +78,13 @@ export function BuildProgress({ compact = false }: { compact?: boolean }) {
           <div className="h-1.5 overflow-hidden rounded-full bg-surface">
             <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
           </div>
-          <div className="mt-1.5 flex justify-between gap-2 text-xs text-muted">
+          {/* The count once, and the times beside it -- or under it, in the narrow sidebar. */}
+          <div className={cn('mt-1.5 flex gap-x-2 gap-y-0.5 text-xs text-muted', compact ? 'flex-col' : 'justify-between')}>
             <span className="truncate">{uploading ? uploading.current : t('buildCount', step.done, step.total)}</span>
-            <span className="font-mono">{!uploading && build?.elapsed != null && `${t('took', build.elapsed)} · `}{step.done}/{step.total}</span>
+            <span className="font-mono">{uploading ? `${step.done}/${step.total}`
+              : [build?.elapsed != null && t('took', build.elapsed),
+                build?.remaining != null && t(build.percent == null ? 'leftSoFar' : 'left', build.remaining)]
+                .filter(Boolean).join(' · ')}</span>
           </div>
         </div>
       )}
