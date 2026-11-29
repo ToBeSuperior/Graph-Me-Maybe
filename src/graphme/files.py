@@ -40,3 +40,15 @@ def _replace(source: str, target: Path, tries: int = 20) -> None:
             if attempt == tries - 1:
                 raise
             time.sleep(0.01 * (attempt + 1))
+
+
+def read_text(path: Path, tries: int = 20) -> str:
+    """`path.read_text()`, tried again while Windows refuses the read because a writer is putting
+    its file in place at that moment: a refused read taken as an empty file loses what it held
+    at the next write."""
+    for attempt in range(tries - 1):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            time.sleep(0.01 * (attempt + 1))
+    return path.read_text(encoding="utf-8")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -107,7 +108,8 @@ def test_the_fallback_entry_starts() -> None:
     entry = mcp_install.current_entry(argv0="-c", which=lambda n: None, executable=sys.executable)
 
     done = subprocess.run([entry["command"], *entry["args"][:-1], "--help"],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=60, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     assert done.returncode == 0, done.stderr
     assert "mcp" in done.stdout
 
@@ -134,13 +136,13 @@ def test_a_stable_graphme_on_the_path_beats_an_unstable_argv0(tmp_path: Path) ->
     assert entry == {"command": str(stable), "args": ["mcp"]}
 
 
-def test_a_stable_link_is_kept_not_resolved(tmp_path: Path) -> None:
+def test_a_stable_link_is_kept_not_resolved(tmp_path: Path, symlink) -> None:
     real = tmp_path / "Cellar" / "1.0" / "graphme"
     real.parent.mkdir(parents=True)
     real.write_text("", encoding="utf-8")
     link = tmp_path / "bin" / "graphme"
     link.parent.mkdir()
-    link.symlink_to(real)
+    symlink(link, real)
 
     assert mcp_install.current_entry(argv0="-c", which=lambda n: str(link))["command"] == str(link)
 
@@ -170,13 +172,14 @@ def test_the_first_backup_is_kept(tmp_path: Path) -> None:
     assert json.loads(path.with_name("mcp.json.bak").read_text(encoding="utf-8")) == {"first": 1}
 
 
-def test_a_symlinked_config_stays_a_link_and_its_target_changes(tmp_path: Path) -> None:
+def test_a_symlinked_config_stays_a_link_and_its_target_changes(
+        tmp_path: Path, symlink) -> None:
     target = tmp_path / "dotfiles" / "mcp.json"
     target.parent.mkdir()
     target.write_text("{}", encoding="utf-8")
     link = _where(tmp_path, "cursor")
     link.parent.mkdir(parents=True)
-    link.symlink_to(target)
+    symlink(link, target)
 
     mcp_install.install("cursor", user_home=tmp_path, platform="darwin", entry=ENTRY)
 
@@ -233,3 +236,17 @@ def test_the_project_scopes_of_claude_code_are_listed(tmp_path: Path) -> None:
         "graph-me-maybe": ENTRY, "x": {}}}, "/p/two": {}, "/p/odd": 3}}), encoding="utf-8")
 
     assert mcp_install.registered_scopes(path) == [("project /p/one", ENTRY)]
+
+
+def test_a_windows_launcher_named_without_its_exe_is_the_script_running_now(
+        tmp_path: Path) -> None:
+    # A console script's launcher on Windows hands Python its path without ".exe".
+    running = tmp_path / "tools" / "bin" / "graphme.exe"
+    running.parent.mkdir(parents=True)
+    running.write_text("", encoding="utf-8")
+    elsewhere = tmp_path / "other" / "graphme.exe"
+
+    entry = mcp_install.current_entry(argv0=str(running.with_suffix("")),
+                                      which=lambda n: str(elsewhere))
+
+    assert entry["command"] == str(running)

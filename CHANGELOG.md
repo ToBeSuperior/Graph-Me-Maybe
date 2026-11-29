@@ -5,6 +5,36 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-11-29
+
+### Changed
+
+- On Windows, the "Ask Graph-Me-Maybe" window has no frame, as the app window has none: its
+  header is the title bar, dragged to move the window, with minimize, maximize and close.
+- While dropped or picked files are put in the graph, a turning mark stands beside how many are
+  done, so a first document still being read does not look stopped.
+
+### Fixed
+
+- "Ask Graph-Me-Maybe" picked while the app's graph is still starting waits for it, where the
+  window did not open.
+- A document the model server would not read -- the key refused, or the model not there -- says
+  so and where to fix it, where it was called damaged.
+- Files dropped on a conversation, or picked for "Ask Graph-Me-Maybe", whose build failed say
+  why, where the small window said only that the graph held none of them.
+- After an upgrade by `pip` or `uv tool upgrade`, the app fetches the web app of its own version
+  instead of keeping the last version's pages, which did not match the new server (no
+  conversation view, settings shown by their variable names). The viewer is fetched again the
+  same way once a release has named its version.
+- On Windows, many files picked at once for "Ask Graph-Me-Maybe", or a slow machine, open one
+  window: the window waits until no more picked files arrive, not a fixed moment.
+- On Windows, the mini window no longer forgets its place or transparency when the file holding
+  them is read while being written.
+- On Windows, `graphme mcp install` registers the `graphme` it was run from, not the first one
+  on the PATH.
+- `graphme doctor` says why when the settings as a whole are invalid (an unknown provider),
+  where it named nothing.
+
 ## [0.2.6] - 2026-11-29
 
 ### Changed

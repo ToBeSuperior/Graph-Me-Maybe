@@ -18,17 +18,24 @@ REPO = "ToBeSuperior/Graph-Me-Maybe"
 
 Say = Callable[[str], object]
 
+RELEASE = ".release"
+"""The file in a fetched folder naming the version it came from."""
+
 
 def viewer(into: Path, *, source: str | None = None, client: httpx.Client | None = None,
            say: Say = print) -> Path:
-    """The viewer bundle in `into`, fetched unless it is there."""
-    return _fetched("viewer.zip", into, "dist", source=source, client=client, say=say)
+    """The viewer bundle in `into`, fetched unless this version's is there. One with no
+    version named may be built by hand or named by its owner, and is kept."""
+    return _fetched("viewer.zip", into, "dist", source=source, client=client, say=say,
+                    unnamed_is_stale=False)
 
 
 def web(into: Path, *, source: str | None = None, client: httpx.Client | None = None,
         say: Say = print) -> Path:
-    """The built web app in `into`, fetched unless it is there."""
-    return _fetched("web.zip", into, "index.html", source=source, client=client, say=say)
+    """The built web app in `into`, fetched unless this version's is there: an upgrade by pip or
+    uv leaves the last version's, whose pages do not match this server."""
+    return _fetched("web.zip", into, "index.html", source=source, client=client, say=say,
+                    unnamed_is_stale=True)
 
 
 def _source() -> str:
@@ -39,9 +46,31 @@ def _source() -> str:
 
 
 def _fetched(name: str, into: Path, ready: str, *, source: str | None,
-             client: httpx.Client | None, say: Say) -> Path:
+             client: httpx.Client | None, say: Say, unnamed_is_stale: bool) -> Path:
+    from graphme import __version__
+
+    stale = False
     if (into / ready).exists():
+        try:
+            named: str | None = (into / RELEASE).read_text(encoding="utf-8").strip()
+        except OSError:
+            named = None
+        if named == __version__ or (named is None and not unnamed_is_stale):
+            return into
+        stale = True
+    try:
+        return _fetch(name, into, ready, source=source, client=client, say=say, stale=stale)
+    except (OSError, RuntimeError, httpx.HTTPError) as error:
+        if not stale:
+            raise
+        say(f"{name} of {__version__} did not download ({error}); the one there is kept")
         return into
+
+
+def _fetch(name: str, into: Path, ready: str, *, source: str | None,
+           client: httpx.Client | None, say: Say, stale: bool) -> Path:
+    from graphme import __version__
+
     where = (source or _source()).rstrip("/")
     into.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="graphme-fetch-", dir=into.parent) as scratch:
@@ -75,7 +104,10 @@ def _fetched(name: str, into: Path, ready: str, *, source: str | None,
         unpacked = Path(scratch) / "unpacked"
         with zipfile.ZipFile(archive) as zipped:
             zipped.extractall(unpacked)  # extractall keeps every member inside `unpacked`
-        if into.is_dir() and not any(into.iterdir()):
+        (unpacked / RELEASE).write_text(__version__, encoding="utf-8")
+        if stale:  # the last version's, ours: set aside in the scratch folder, removed with it
+            into.replace(Path(scratch) / "stale")
+        elif into.is_dir() and not any(into.iterdir()):
             into.rmdir()
         elif into.exists():  # never deleted: it is not ours (a fetch lands whole or not at all)
             raise RuntimeError(f"{into} holds files but no {ready} -- empty it, or point "

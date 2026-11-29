@@ -6,7 +6,7 @@ import { FolderSearch, MessagesSquare, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, call, errorText } from '../../api/client';
-import { Empty, Sheet, Skeleton } from '../../components/ui';
+import { Empty, Sheet, Skeleton, Spinner } from '../../components/ui';
 import { shownName } from '../../lib/format';
 import { citedFiles, hopTrail } from '../../lib/hops';
 import { useT } from '../../lib/i18n';
@@ -84,7 +84,7 @@ export function ChatPage({ id }: { id: string }) {
   const groups = [...new Set(dropped.elsewhere.map((e) => e.workspace))];
   const note = (dropped.waiting || queued || groups.length || !here) && (
     <div className="flex flex-col gap-1">
-      {dropped.waiting && <span role="status">{build && build.total ? t('scopeBuilding', build.done, build.total) : t('scopePreparing')}{queued && ` · ${t('askWhenReady')}`}</span>}
+      {dropped.waiting && <span role="status" className="inline-flex items-center gap-1.5"><Spinner className="size-3.5 shrink-0 text-accent" />{build && build.total ? t('scopeBuilding', build.done, build.total) : t('scopePreparing')}{queued && ` · ${t('askWhenReady')}`}</span>}
       {groups.map((ws) => (
         <span key={ws}>
           {t('scopeElsewhere', dropped.elsewhere.filter((e) => e.workspace === ws).length, chat.shownWorkspace(ws))}{' '}

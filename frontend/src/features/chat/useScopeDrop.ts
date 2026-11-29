@@ -7,7 +7,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
-import { api, call, errorText, lastBuild, type CorpusMap, type Schemas } from '../../api/client';
+import { api, call, errorText, lastBuild, type BuildState, type CorpusMap, type Schemas } from '../../api/client';
+import { leftUnread, sayBuildEnded } from '../../lib/buildEnded';
 import { useT } from '../../lib/i18n';
 import { corpusMapOptions, keys, useWorkspaces } from '../../lib/queries';
 import { droppedFiles, useUpload } from '../upload/upload';
@@ -40,24 +41,33 @@ export function useScopeDrop({ active, onScope }: {
   const inMail = workspaces?.items?.find((i) => i.id === active)?.kind === 'mail';
   const other = workspaces?.items?.find((i) => i.kind !== 'mail' && i.id !== active);
 
-  /** Until build `id` ends, the app's build query kept up to date as it goes. */
-  const builtOut = useCallback(async (id: string) => {
+  /** Until build `id` ends, the app's build query kept up to date as it goes; how it ended,
+   * or null when another build took its slot. */
+  const builtOut = useCallback(async (id: string): Promise<BuildState | null> => {
     for (;;) {
       await new Promise((ok) => setTimeout(ok, BUILD_POLL_MS));
       const build = lastBuild(await call(api.GET('/v1/jobs')));
       client.setQueryData(keys.build, build);
-      if (!build || build.id !== id || ENDED.includes(build.state)) return;
+      if (!build || build.id !== id) return null;
+      if (ENDED.includes(build.state)) return build;
     }
   }, [client]);
+
+  /** Nothing found for what was dropped: why, when a build of it left files unread. */
+  const nothing = useCallback((ended: BuildState | null) => {
+    if (ended && leftUnread(ended)) sayBuildEnded(ended, t);
+    else toast.error(t('scopeNothing'));
+  }, [t]);
 
   const byPaths = useCallback(async (paths: string[], into = active) => {
     const scopeOf = () => call(api.POST('/v1/scope', { body: { paths } }));
     let scope = await scopeOf();
+    let ended: BuildState | null = null;
     if (scope.missing.length) {
       if (scope.build_into && scope.build_into === into) {
         const build = await call(api.POST('/v1/jobs/build', { body: { paths: scope.missing, embed: true } }));
         client.setQueryData(keys.build, build);
-        await builtOut(build.id);
+        ended = await builtOut(build.id);
         scope = await scopeOf();
       } else {
         // ponytail: built only into the workspace open; opening the one holding the rest first
@@ -67,19 +77,19 @@ export function useScopeDrop({ active, onScope }: {
     }
     setElsewhere(scope.elsewhere ?? []);
     if (scope.document_ids.length) await onScope(scope.document_ids, scope.workspace ?? into);
-    else if (!scope.elsewhere?.length) toast.error(t('scopeNothing'));
-  }, [active, builtOut, client, onScope, t]);
+    else if (!scope.elsewhere?.length) nothing(ended);
+  }, [active, builtOut, client, nothing, onScope, t]);
 
   const byUpload = useCallback(async (files: Promise<{ file: File; path: string }[]>, workspace: string) => {
     const picked = await files;
     const got = await add(picked);
     if (!got) return;
-    await builtOut(got.build.id);
+    const ended = await builtOut(got.build.id);
     await client.invalidateQueries({ queryKey: keys.map });
     const ids = uploadedDocuments((await client.fetchQuery(corpusMapOptions)).documents, got.files);
     if (ids.length) await onScope(ids, workspace);
-    else toast.error(t('scopeNothing'));
-  }, [add, builtOut, client, onScope, t]);
+    else nothing(ended);
+  }, [add, builtOut, client, nothing, onScope]);
 
   const run = useCallback(async (work: () => Promise<void>) => {
     setWaiting(true);

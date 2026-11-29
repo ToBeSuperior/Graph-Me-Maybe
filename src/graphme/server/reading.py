@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+import httpx
+
 from graphme.adapters.rendering.browser_office import RenderedPage
 from graphme.adapters.rendering.visual_binding import pages_of, with_geometry
 from graphme.adapters.storage.assets import LocalAssetStore
@@ -23,6 +25,8 @@ from graphme.runtime import page_readings
 from graphme.server import state
 from graphme.server.jobs import (
     CANCELLED,
+    ENDPOINT_REFUSED,
+    ENDPOINT_REFUSING,
     GONE,
     PROTECTED,
     STARTABLE,
@@ -174,6 +178,11 @@ class Reading(SpaceJobs):
         except Undrawn:  # the renderer failed, not the file
             traceback.print_exc(file=sys.stderr)
             session.state, session.error = "error", PROTECTED if state._sealed(session) else UNDRAWN
+        except httpx.HTTPStatusError as error:  # the model or embedding server, not the file
+            traceback.print_exc(file=sys.stderr)
+            status = error.response.status_code
+            session.state, session.error = "error", (
+                ENDPOINT_REFUSED.format(status=status) if status in ENDPOINT_REFUSING else UNREAD)
         except Exception:
             traceback.print_exc(file=sys.stderr)
             session.state, session.error = "error", PROTECTED if state._sealed(session) else UNREAD

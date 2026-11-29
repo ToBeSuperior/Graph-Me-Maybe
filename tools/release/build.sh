@@ -11,14 +11,18 @@ cd "$root"
 rm -f "$out"/*.whl "$out/web.zip" "$out/viewer.zip" "$out/SHA256SUMS"
 
 uv build --wheel --out-dir "$out"
+version=$(uv version --short)
+# `.release` names the version each folder came from: an upgrade by pip or uv fetches its own
 (cd frontend && npm ci && npm run build)
+printf %s "$version" > frontend/dist/.release
 (cd frontend/dist && zip -qr "$out/web.zip" .)
 
 viewer=$(mktemp -d)
 trap 'rm -rf "$viewer"' EXIT
 src/graphme/adapters/rendering/viewer/setup.sh "$viewer"
 cp THIRD_PARTY_NOTICES.md "$viewer/"
-(cd "$viewer" && zip -qr "$out/viewer.zip" dist xlsx hwp THIRD_PARTY_NOTICES.md)
+printf %s "$version" > "$viewer/.release"
+(cd "$viewer" && zip -qr "$out/viewer.zip" dist xlsx hwp THIRD_PARTY_NOTICES.md .release)
 
 cd "$out"
 if command -v sha256sum >/dev/null 2>&1; then sum="sha256sum"; else sum="shasum -a 256"; fi

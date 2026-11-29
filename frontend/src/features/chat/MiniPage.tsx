@@ -7,8 +7,10 @@ import { ExternalLink, MessagesSquare, Pin, PinOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { errorText } from '../../api/client';
-import { Button, Empty, Skeleton } from '../../components/ui';
+import { Button, Empty, Skeleton, Spinner } from '../../components/ui';
+import { WindowControls, useWindowChrome } from '../../components/WindowControls';
 import { useT } from '../../lib/i18n';
+import { cn } from '../../lib/format';
 import { useWorkspaces } from '../../lib/queries';
 import { Composer } from './Composer';
 import { Turn } from './Turn';
@@ -45,6 +47,7 @@ export function MiniPage({ id }: { id: string }) {
   const location = useLocation();
   const workspaces = useWorkspaces();
   const bridge = useWindowApi();
+  const chrome = useWindowChrome();
   const [pinned, setPinned] = useState(true);
   const [opacity, setOpacity] = useState(100);
   useEffect(() => { void bridge?.opacity?.().then((v) => setOpacity(Math.round(v * 100))).catch(() => {}); }, [bridge]);
@@ -83,7 +86,7 @@ export function MiniPage({ id }: { id: string }) {
   const groups = [...new Set(scoped.elsewhere.map((e) => e.workspace))];
   const note = (scoped.waiting || queued || groups.length || !here) && (
     <div className="flex flex-col gap-1">
-      {scoped.waiting && <span role="status">{build && build.total ? t('scopeBuilding', build.done, build.total) : t('scopePreparing')}{queued && ` · ${t('askWhenReady')}`}</span>}
+      {scoped.waiting && <span role="status" className="inline-flex items-center gap-1.5"><Spinner className="size-3.5 shrink-0 text-accent" />{build && build.total ? t('scopeBuilding', build.done, build.total) : t('scopePreparing')}{queued && ` · ${t('askWhenReady')}`}</span>}
       {groups.map((ws) => (
         <span key={ws}>
           {t('scopeElsewhere', scoped.elsewhere.filter((e) => e.workspace === ws).length, chat.shownWorkspace(ws))}{' '}
@@ -96,21 +99,25 @@ export function MiniPage({ id }: { id: string }) {
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-fg">
-      <header className="flex items-center gap-1 border-b border-line px-3 py-1.5">
+      {/* On Windows the header is the window's title bar (graphme/window_chrome.py): dragged to move it. */}
+      <header className={cn('flex items-center gap-1 border-b border-line px-3', chrome ? 'app-drag h-12 select-none' : 'py-1.5')}>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{kept?.title || 'Graph-Me-Maybe'}</span>
-        {bridge && (
-          <Button size="sm" variant="ghost" aria-pressed={pinned} aria-label={t('pinOnTop')} title={t('pinOnTop')} onClick={pin}>
-            {pinned ? <Pin className="size-3.5" /> : <PinOff className="size-3.5" />}
+        <div className="app-no-drag flex items-center gap-1">
+          {bridge && (
+            <Button size="sm" variant="ghost" aria-pressed={pinned} aria-label={t('pinOnTop')} title={t('pinOnTop')} onClick={pin}>
+              {pinned ? <Pin className="size-3.5" /> : <PinOff className="size-3.5" />}
+            </Button>
+          )}
+          {bridge && (
+            <input type="range" min={40} max={100} step={5} value={opacity} aria-label={t('windowOpacity')} title={`${t('windowOpacity')} ${opacity}%`}
+              className="w-20 accent-[var(--accent)]"
+              onChange={(e) => { const v = Number(e.target.value); setOpacity(v); void bridge.set_opacity(v / 100); }} />
+          )}
+          <Button size="sm" variant="ghost" aria-label={t('openInMain')} title={t('openInMain')} onClick={openMain}>
+            <ExternalLink className="size-3.5" />
           </Button>
-        )}
-        {bridge && (
-          <input type="range" min={40} max={100} step={5} value={opacity} aria-label={t('windowOpacity')} title={`${t('windowOpacity')} ${opacity}%`}
-            className="w-20 accent-[var(--accent)]"
-            onChange={(e) => { const v = Number(e.target.value); setOpacity(v); void bridge.set_opacity(v / 100); }} />
-        )}
-        <Button size="sm" variant="ghost" aria-label={t('openInMain')} title={t('openInMain')} onClick={openMain}>
-          <ExternalLink className="size-3.5" />
-        </Button>
+        </div>
+        {chrome && <WindowControls />}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-6 px-3 py-3">

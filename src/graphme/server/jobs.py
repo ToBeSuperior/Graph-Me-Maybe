@@ -54,6 +54,10 @@ GONE = "this document's source file cannot be found"
 STARTING = "the graph DB is starting -- this carries on by itself once it is ready."
 UNREAD = f"could not be read -- the file may be damaged or hold nothing readable {IN_LOG}"
 PAGE_UNREAD = f"this page could not be read {IN_LOG}"
+ENDPOINT_REFUSED = ("the model server turned the request down ({status}) -- check the key and "
+                    "the model in Manage › Keys and model")
+ENDPOINT_REFUSING = frozenset({401, 403, 404})
+"""A refused key, a key without access, a model not there: every file would fail the same."""
 UNDRAWN = f"the pages could not be drawn {IN_LOG}"
 PROTECTED = ("the file is locked by a password or rights protection -- open it in Office, remove "
              "the protection, and add it again")

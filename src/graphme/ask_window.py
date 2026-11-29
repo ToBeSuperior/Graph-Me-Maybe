@@ -20,9 +20,9 @@ from typing import Any
 
 import httpx
 
-from graphme import agent, agent_file, processes
+from graphme import agent, agent_file, processes, window_chrome
 from graphme.agent_file import pid_alive, read_server_file
-from graphme.files import write_atomic
+from graphme.files import read_text, write_atomic
 
 PLACE = "mini-window.json"
 """Where the window was last left and how see-through, in the app home: the page's storage is no
@@ -34,21 +34,36 @@ OPACITY = (0.4, 1.0)
 _THREAD_ID = re.compile(r"[0-9A-Za-z_-]+")
 
 
+STARTING_WAIT = 180.0
+"""How long a graph still starting (503 with Retry-After) is waited for: the app opened by the
+right-click starts its Neo4j first."""
+
+
+def _posted(client: httpx.Client, path: str, body: dict[str, Any]) -> Any:
+    until = time.monotonic() + STARTING_WAIT
+    while True:
+        answer = client.post(path, json=body)
+        again = answer.headers.get("Retry-After")
+        if answer.status_code != 503 or again is None or time.monotonic() > until:
+            return answer.raise_for_status().json()
+        time.sleep(float(again))
+
+
 def asked(client: httpx.Client, paths: list[str]) -> str:
     """The conversation begun about `paths`; its id. It asks the workspace holding most of the
     files -- a mail workspace too, which is only read -- else the one a missing file may be
     built into (never a mail workspace), else the open one; about the documents found, or
     about none until the page has built the rest."""
-    scope = client.post("/v1/scope", json={"paths": paths}).raise_for_status().json()
+    scope = _posted(client, "/v1/scope", {"paths": paths})
     body: dict[str, Any] = {"scope": scope["document_ids"]}
     if where := scope.get("workspace") or scope.get("build_into"):
         body["workspace"] = where
-    return str(client.post("/v1/threads", json=body).raise_for_status().json()["id"])
+    return str(_posted(client, "/v1/threads", body)["id"])
 
 
 def _kept(home: Path) -> dict[str, Any]:
     try:
-        kept = json.loads((home / PLACE).read_text(encoding="utf-8"))
+        kept = json.loads(read_text(home / PLACE))
     except (OSError, ValueError):
         return {}
     return kept if isinstance(kept, dict) else {}
@@ -62,13 +77,15 @@ PENDING = "ask-pending"
 LOCK = "ask-collector.lock"
 _STALE = 30.0
 """Seconds after which a collector's lock is taken to be left by a process that died."""
+_GATHERING = 10.0
+"""The longest a collector waits for picked files still arriving."""
 
 
 def collect(home: Path, path: str, *, window: float = 0.7) -> list[str] | None:
     """Windows starts the right-click verb once per picked file. Each process leaves its path in
-    `ask-pending/`, and the first to take the lock waits `window` seconds and returns every path
-    left (its own too); the others return None -- theirs is handed over. A path is claimed by
-    deleting its file, so none is opened twice or lost."""
+    `ask-pending/`, and the first to take the lock waits until `window` seconds pass with no new
+    path and returns every path left (its own too); the others return None -- theirs is handed
+    over. A path is claimed by deleting its file, so none is opened twice or lost."""
     pending = home / PENDING
     pending.mkdir(parents=True, exist_ok=True)
     mine = pending / f"{os.getpid()}-{uuid.uuid4().hex}"
@@ -87,7 +104,12 @@ def collect(home: Path, path: str, *, window: float = 0.7) -> list[str] | None:
                 pass
     else:
         return None
-    time.sleep(window)
+    # Many files, or a slow machine, start their processes over more than one window: wait
+    # until a window passes with no new path, never past `_GATHERING` (well under `_STALE`).
+    seen, until = -1, time.monotonic() + _GATHERING
+    while (count := len(os.listdir(pending))) != seen and time.monotonic() < until:
+        seen = count
+        time.sleep(window)
     lock.unlink(missing_ok=True)  # before reading: a late file is seen, or its owner leads
     claimed: list[str] = []
     for file in sorted(pending.iterdir()):
@@ -178,22 +200,26 @@ def open_main(home: Path, thread_id: str, *,
     start(home)
 
 
-class MiniApi:
-    """What the window lets its own page ask of it (pywebview's `js_api`). The pin is the
-    window's own: no other process, nor the server, knows of this window."""
+class MiniApi(window_chrome.ChromeApi):
+    """What the window lets its own page ask of it (pywebview's `js_api`): its title bar's
+    buttons, as the app window's page has them, and its own. The pin is the window's own: no
+    other process, nor the server, knows of this window."""
 
     def __init__(self, home: Path, paths: list[str], *,
                  on_main: Callable[[Any, Callable[[], None]], None] = _on_main) -> None:
+        super().__init__()
         self._home, self._paths, self._on_main = home, paths, on_main
-        self._window: Any = None
 
     def paths(self) -> list[str]:
         """The files and folders picked."""
         return list(self._paths)
 
     def pin(self, on: bool) -> None:
-        """The window kept above the others, or not."""
-        self._window.on_top = bool(on)
+        """The window kept above the others, or not -- on the window's own thread: set from the
+        page's, a frameless window's procedure (`window_chrome`) waits on the GIL this thread
+        holds, and the window stops."""
+        window = self._window
+        self._on_main(window.native, lambda: setattr(window, "on_top", bool(on)))
 
     def set_opacity(self, value: float) -> None:
         """The whole window this opaque, within `OPACITY`; kept for the next time it opens."""
@@ -221,12 +247,17 @@ def show_mini(url: str, home: Path, paths: list[str]) -> bool:
     except Exception:  # noqa: BLE001 -- not known: the system places the window
         screens = []
     at = placed(home, screens)
+    # As the app window: on Windows the page's header is the title bar (`window_chrome`).
+    frameless = window_chrome.wanted()
+    if frameless:
+        window_chrome.install(page)
     window = webview.create_window("Graph-Me-Maybe", url, width=at["width"], height=at["height"],
                                    x=at.get("x"), y=at.get("y"), min_size=MIN_SIZE,
-                                   resizable=True, on_top=True, text_select=True, js_api=page)
+                                   resizable=True, on_top=True, text_select=True, js_api=page,
+                                   frameless=frameless, easy_drag=False)
     if window is None:
         return False
-    page._window = window
+    page.attach(window)
     window.events.shown += lambda: restore_opacity(home, window.native)
     window.events.closing += lambda: keep_place(home, window)
     # The app window's storage: the same theme and language.

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from graphme.adapters.rendering.browser_office import RenderedPage
@@ -519,6 +520,26 @@ def test_a_page_drawing_that_fails_is_not_called_a_damaged_file(demo: Demo) -> N
     demo._steps(session, demo._prepare)
 
     assert session.state == "error" and session.error == state.UNDRAWN
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_key_or_model_the_model_server_turns_down_is_not_called_a_damaged_file(
+    demo: Demo, status: int,
+) -> None:
+    # A key the model server refused failed every file as "may be damaged".
+    request = httpx.Request("POST", "http://127.0.0.1:8799/v1/chat/completions")
+
+    def refused(session: Any) -> None:
+        raise httpx.HTTPStatusError("refused", request=request,
+                                    response=httpx.Response(status, request=request))
+
+    session = demo.session(demo.add("invented.pdf", b"%PDF-1.4 invented"))
+
+    demo._steps(session, refused)
+
+    assert session.state == "error" and session.error is not None
+    assert f"({status})" in session.error and "Keys and model" in session.error
+    assert "damaged" not in session.error
 
 
 def test_a_document_read_first_is_put_first_without_waiting_for_the_ones_before_it(

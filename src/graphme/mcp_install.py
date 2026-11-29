@@ -38,6 +38,8 @@ def current_entry(*, which: Callable[[str], str | None] = shutil.which, argv0: s
     is gone later, and so is a Python inside it). A link is kept, not resolved: a Homebrew link
     outlives the upgrade of what it points at."""
     argv0 = sys.argv[0] if argv0 is None else argv0
+    if not Path(argv0).is_file() and Path(argv0 + ".exe").is_file():
+        argv0 += ".exe"  # Windows' launcher names itself without it
     candidates = [argv0] if Path(argv0).stem == "graphme" and Path(argv0).is_file() else []
     if found := which("graphme"):
         candidates.append(found)

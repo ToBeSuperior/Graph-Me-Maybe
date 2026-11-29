@@ -87,3 +87,50 @@ def test_setup_fetches_ahead_what_first_use_would(tmp_path: Path,
 
     assert (tmp_path / "viewer" / "dist").is_dir()
     assert (tmp_path / "home" / "web" / "index.html").is_file()
+
+
+def _there(folder: Path, ready: str, stamp: str | None) -> None:
+    (folder / ready).parent.mkdir(parents=True, exist_ok=True)
+    (folder / ready).write_text("old")
+    if stamp is not None:
+        (folder / release_assets.RELEASE).write_text(stamp)
+
+
+def test_a_web_app_of_another_version_is_replaced_by_this_ones(tmp_path: Path) -> None:
+    from graphme import __version__
+
+    source = _release(tmp_path / "release")
+    _there(tmp_path / "web", "index.html", "0.0.1")
+
+    got = release_assets.web(tmp_path / "web", source=str(source), say=lambda _: None)
+
+    assert (got / "index.html").read_bytes() == b"<html>"
+    assert (got / release_assets.RELEASE).read_text() == __version__
+
+
+def test_an_unstamped_web_app_an_older_installer_left_is_replaced(tmp_path: Path) -> None:
+    source = _release(tmp_path / "release")
+    _there(tmp_path / "web", "index.html", None)
+
+    got = release_assets.web(tmp_path / "web", source=str(source), say=lambda _: None)
+
+    assert (got / "index.html").read_bytes() == b"<html>"
+
+
+def test_an_unstamped_viewer_is_the_owners_and_kept(tmp_path: Path) -> None:
+    source = _release(tmp_path / "release")
+    _there(tmp_path / "viewer", "dist/index.js", None)
+
+    got = release_assets.viewer(tmp_path / "viewer", source=str(source), say=lambda _: None)
+
+    assert (got / "dist" / "index.js").read_text() == "old"
+
+
+def test_a_stale_copy_is_kept_when_this_versions_cannot_be_fetched(tmp_path: Path) -> None:
+    _there(tmp_path / "web", "index.html", "0.0.1")
+    said: list[str] = []
+
+    got = release_assets.web(tmp_path / "web", source=str(tmp_path / "nowhere"),
+                             say=said.append)
+
+    assert (got / "index.html").read_text() == "old" and said

@@ -144,8 +144,9 @@ def create_app(
         except ValueError as error:  # a bad .env or setting: one row, not a traceback
             from graphme.doctor import Check
 
+            # A check of the settings as a whole has no field name: its message says what.
             what = ("a setting is invalid: " + ", ".join(
-                ".".join(map(str, e["loc"])) for e in error.errors())
+                ".".join(map(str, e["loc"])) or e["msg"] for e in error.errors())
                     if isinstance(error, ValidationError) else str(error))
             found = [Check("settings", False, what, f"fix or remove it in "
                            f"{settings_folder() / '.env'} (or `graphme setup`)")]

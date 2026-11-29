@@ -313,10 +313,11 @@ export async function fakeApi(page: Page,
     if (path === '/v1/scope' && method === 'POST') {
       const { paths } = route.request().postDataJSON() as { paths: string[] };
       fake.scoped.push(paths);
-      // "Audit" is held by the other workspace, "New" by none until a build; the rest is the spec.
+      // "Audit" is held by the other workspace, "New" by none until a build, "Broken" by none
+      // ever (its build fails); the rest is the spec.
       const audit = paths.filter((p) => p.includes('Audit'));
       if (audit.length === paths.length) return json(route, { document_ids: ['proc'], missing: [], elsewhere: [], workspace: 'w2', build_into: 'w2' });
-      const missing = paths.filter((p) => p.includes('New') && !fake.boxDrive.length);
+      const missing = paths.filter((p) => (p.includes('New') && !fake.boxDrive.length) || p.includes('Broken'));
       const held = paths.filter((p) => !audit.includes(p) && !missing.includes(p));
       return json(route, { document_ids: held.map((p) => (p.includes('New') ? 'deck' : 'spec')), missing,
         elsewhere: audit.map((p) => ({ path: p, workspace: 'w2' })), workspace: fake.workspaces.active, build_into: fake.workspaces.active });

@@ -247,6 +247,48 @@ test('the right-click window builds the picked file, asks about it, fades, pins 
   expect(await page.evaluate(() => (window as unknown as { said: unknown[] }).said)).toEqual([['opacity', 0.6], ['pin', false], ['main', 't9']]);
 });
 
+test('the right-click window turns while it builds, and on Windows its header is the title bar', async ({ page }) => {
+  const fake = await fakeApi(page);
+  fake.threads.t9 = { id: 't9', title: '', scope: [], workspace: 'default', turns: [], created_at: 1, updated_at: 1 };
+  await page.addInitScript(() => {
+    const said: unknown[] = [];
+    (window as unknown as { said: unknown[] }).said = said;
+    (window as unknown as { pywebview: unknown }).pywebview = { api: {
+      paths: async () => ['/Users/me/New Report.pptx'],
+      pin: async () => {}, opacity: async () => 1, set_opacity: async () => {}, open_main: async () => {},
+      // graphme/window_chrome.py: the window gave its frame to the page
+      chrome: async () => true, maximized: async () => false,
+      minimize: async () => { said.push('minimize'); },
+      toggle_maximize: async () => { said.push('maximize'); return true; },
+      close: async () => { said.push('close'); },
+    } };
+  });
+  await page.goto('/mini/t9');
+  const building = page.getByRole('status').filter({ hasText: '놓은 파일을 그래프에 넣는 중' });
+  await expect(building).toBeVisible();
+  await expect(building.locator('svg.animate-spin')).toBeVisible();
+  await expect(page.locator('header.app-drag')).toBeVisible();
+  await page.getByRole('button', { name: '최소화' }).click();
+  await page.getByRole('button', { name: '닫기' }).click();
+  expect(await page.evaluate(() => (window as unknown as { said: unknown[] }).said)).toEqual(['minimize', 'close']);
+});
+
+test('a picked file its build could not read says why, not that the graph holds nothing', async ({ page }) => {
+  const why = 'Broken Scan.pdf: the model server turned the request down (401) -- check the key and the model in Manage › Keys and model';
+  const fake = await fakeApi(page, { jobs: [{ id: 'bx', kind: 'build', state: 'done', done: 1, total: 1, source: 'Box Drive',
+    failed: [why], documents: 0, known: 0, carried: 0, links: 0, skipped: 0, embedded: 0, error: null }] });
+  fake.threads.t9 = { id: 't9', title: '', scope: [], workspace: 'default', turns: [], created_at: 1, updated_at: 1 };
+  await page.addInitScript(() => {
+    (window as unknown as { pywebview: unknown }).pywebview = { api: {
+      paths: async () => ['/Users/me/Broken Scan.pdf'],
+      pin: async () => {}, opacity: async () => 1, set_opacity: async () => {}, open_main: async () => {},
+    } };
+  });
+  await page.goto('/mini/t9');
+  await expect(page.getByText(why, { exact: false })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('놓은 파일 중 그래프에 있는 문서가 없습니다')).toHaveCount(0);
+});
+
 test('a file the right-click window finds in another workspace is asked there, once', async ({ page }) => {
   const fake = await fakeApi(page);
   fake.threads.t9 = { id: 't9', title: '', scope: [], workspace: 'default', turns: [], created_at: 1, updated_at: 1 };

@@ -250,3 +250,17 @@ def test_an_invalid_dotenv_is_a_fail_row_with_its_fix_not_a_crash(
 
     assert out.exit_code == 1
     assert "FAIL settings" in out.stdout and ".env" in out.stdout and "fix:" in out.stdout
+
+
+def test_a_setting_invalid_as_a_whole_says_why(tmp_path: Path, monkeypatch) -> None:
+    from graphme.cli import app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GRAPHME_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GRAPHME_PROVIDER", "invented-provider")
+    monkeypatch.chdir(tmp_path)
+
+    out = CliRunner().invoke(app, ["doctor"])
+
+    assert out.exit_code == 1
+    assert "invented-provider" in out.stdout

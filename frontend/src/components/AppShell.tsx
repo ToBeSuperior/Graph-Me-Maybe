@@ -2,8 +2,8 @@
 // whether something is coming in, and the reader's own settings.
 import { Database, FolderTree, Monitor, Moon, Network, Settings2, Sun, TriangleAlert } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
 import { isBuilding } from '../api/client';
+import { sayBuildEnded } from '../lib/buildEnded';
 import { cn } from '../lib/format';
 import { useLang, useT, type Lang } from '../lib/i18n';
 import { useBuild, useBuildFollower, useCorpusMap, useSettings, useWorkspaceFollower } from '../lib/queries';
@@ -101,18 +101,7 @@ export function AppShell() {
   const { pathname } = useLocation();
   // How a build ended is said once, wherever the reader is.
   useWorkspaceFollower();
-  useBuildFollower((build) => {
-    const failed = build.failed.length ? `${t('notProcessed', build.failed.length)} · ${build.failed.join(' · ')}` : undefined;
-    const done = [t('buildDone', build.documents, build.embedded),
-      build.elapsed != null && t('took', build.elapsed)].filter(Boolean).join(' · ');
-    if (build.state === 'error') toast.error(t('buildFailed'), { description: build.error ?? '' });
-    else if (build.state === 'cancelled') toast.info(t('buildCancelled', build.documents, build.skipped ?? 0), { description: failed });
-    else if (!build.documents && build.failed.length) toast.error(t('buildNothingRead'), { description: failed });
-    else if (!build.documents && build.known) toast.info(t('buildAllKnown', build.known));
-    else if (build.failed.length) toast.warning(done, { description: failed });
-    else toast.success(done,
-      { description: build.known ? t('alreadyIn', build.known) : undefined });
-  });
+  useBuildFollower((build) => sayBuildEnded(build, t));
   return (
     <div className="flex h-full flex-col">
       <header className={cn('sticky top-0 z-30 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-bg/85 px-3 backdrop-blur sm:px-4', chrome && 'app-drag select-none')}>

@@ -415,13 +415,13 @@ def test_a_folder_that_would_be_refused_is_not_offered(
 
 
 def test_a_folder_built_through_a_link_can_be_chosen(
-    watched: tuple[TestClient, Watcher], workspace_demo: Demo, tmp_path: Path
+    watched: tuple[TestClient, Watcher], workspace_demo: Demo, tmp_path: Path, symlink
 ) -> None:
     client, _ = watched
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(real, target_is_directory=True)
+    symlink(link, real, directory=True)
     (link / "reports").mkdir()
     _in_graph(workspace_demo, link / "reports" / "plan.docx")  # the graph keeps the link's path
 
