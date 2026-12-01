@@ -221,10 +221,10 @@ def with_origin(extracted: ExtractedDocument, origin: str,
 
 
 def relocated(space: GraphSpace, known: Mapping[str, str | None]) -> None:
-    """Content the space holds, found at a path nothing was read from: the folder moved, and
-    its pages and its download are to be found where it is now."""
+    """Content the space holds, found again: dated as its file is now, and -- found at a path
+    nothing was read from, the folder moved -- its pages and its download found where it is."""
     for path, digest in known.items():
-        if digest and not space.read_from(path):
+        if digest:
             space.relocate(digest, path)
 
 

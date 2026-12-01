@@ -786,6 +786,9 @@ class MailAccount(_Model):
     waiting: int = 0
     """Messages read in but not yet in the graph: its workspace is closed, or a build runs.
     They go in when the workspace is opened."""
+    mode: str = "on_change"
+    """When new mail is read (`watch.MODES`): `on_change` as it comes, `daily`, or `manual`
+    only when asked. An account with none fetches as it comes."""
 
 
 class MailRead(_Model):

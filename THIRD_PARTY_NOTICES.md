@@ -142,6 +142,21 @@ folder; they are not part of this repository or its releases, and keep their own
 - Neo4j Community Edition (https://neo4j.com), GNU General Public License v3.
 - Eclipse Temurin Java runtime (https://adoptium.net), GNU General Public License v2 with the
   Classpath Exception.
+- llama.cpp's `llama-server` (https://github.com/ggml-org/llama.cpp), MIT License.
+- The search models, each MIT License: harrier-oss-v1-0.6b (https://huggingface.co/microsoft/harrier-oss-v1-0.6b)
+  and KURE-v1 (https://huggingface.co/nlpai-lab/KURE-v1), as GGUF files.
+- Thunderbird (https://www.thunderbird.net), installed from Mozilla when a person connects mail,
+  Mozilla Public License 2.0.
+
+## Installed as dependencies
+
+Python packages are installed from PyPI under their own licenses. All are permissive (MIT, BSD,
+Apache 2.0, ISC, PSF, MPL 2.0) except:
+
+- PyMuPDF (https://github.com/pymupdf/PyMuPDF), which reads PDFs: GNU Affero General Public
+  License v3, or Artifex's commercial license.
+- pystray (https://github.com/moses-palmer/pystray), the tray icon: GNU Lesser General Public
+  License v3.
 
 ## CLIProxyAPI
 

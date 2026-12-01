@@ -245,9 +245,15 @@ class Neo4jGraphSpace:
         return {record["path"]: record["modified"] for record in records}
 
     def relocate(self, content_hash: str, source_path: str) -> None:
+        """A document found again, its content unchanged: dated as its file says it was last
+        changed -- a mail redated to when it was sent, a file touched -- and moved to where the
+        file is now, unless a document is read from there already (the folder did not move)."""
         self._query(
-            "MATCH (d:Document {content_hash: $hash}) SET d.source_path = $path",
-            hash=content_hash, path=source_path)
+            "MATCH (d:Document {content_hash: $hash}) "
+            "SET d.modified_at = coalesce($modified, d.modified_at) "
+            "WITH d WHERE NOT EXISTS { MATCH (:Document {source_path: $path}) } "
+            "SET d.source_path = $path",
+            hash=content_hash, path=source_path, modified=modified_at(source_path))
 
     def source_path(self, document_id: str) -> str | None:
         """The file a document in the space was read from, as it was put there."""

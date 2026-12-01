@@ -5,6 +5,29 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-01
+
+### Changed
+
+- Graph-Me-Maybe is open source under the Apache License 2.0 (it was PolyForm Noncommercial).
+  `THIRD_PARTY_NOTICES.md` names what the installer fetches and the dependencies under other
+  licenses, among them PyMuPDF (AGPL-3.0).
+- The README says what the app does, what to try on the samples, and how to sign in with a key
+  or a subscription.
+
+### Added
+
+- The home box has the period picker the chat box has.
+- Each mail account on the Mail page says how it reads mail.
+
+### Fixed
+
+- A mail's sent date is shown in local time.
+- Attachments show under a mail folded into a version row.
+- A file found again after it moved is dated as the file is now.
+- Automatic builds in a mail workspace says the mailbox keeps it up to date; the links map's
+  legend names replies.
+
 ## [0.2.10] - 2026-12-01
 
 ### Fixed

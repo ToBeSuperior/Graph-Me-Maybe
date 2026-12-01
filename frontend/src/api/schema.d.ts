@@ -2002,6 +2002,11 @@ export interface components {
              * @default 0
              */
             waiting: number;
+            /**
+             * Mode
+             * @default on_change
+             */
+            mode: string;
         };
         /** MailCountState */
         MailCountState: {

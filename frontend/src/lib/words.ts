@@ -303,7 +303,7 @@ const ko = {
   mentions: (n: number) => `다른 문서 ${n}개를 언급`,
   matchedBy: (how: string) => `찾은 방법: ${how}`,
   similarScore: (s: string) => `내용 유사도 ${s}`,
-  legendCites: '인용 (화살표 방향으로)',
+  legendCites: '인용·답장 (화살표가 인용된 문서, 답한 메일 쪽)',
   legendSimilar: '내용 유사',
   openOutline: '열기',
   outlineTitle: '문서 계층',
@@ -468,6 +468,8 @@ const ko = {
   mailThunderbirdHow: '무료 메일 앱 Thunderbird(Mozilla)로 Gmail, Outlook, 네이버 등 쓰시는 메일을 연결합니다. 로그인은 Thunderbird에서 하므로 이 앱에는 비밀번호가 저장되지 않고, Thunderbird가 받은 메일을 읽어 와 새 메일도 따라 읽습니다.',
   mailThunderbirdNone: '아직 연결할 메일 계정이 없습니다. 아래 버튼을 눌러 Thunderbird에서 Gmail이나 Outlook 계정을 추가하세요.',
   mailThunderbirdConnected: '연결됨',
+  mailModeIs: (mode: string) => `새 메일: ${mode === 'manual' ? '요청할 때만 읽음' : mode === 'daily' ? '하루 한 번 읽음' : '들어오는 대로 읽음'}`,
+  mailModeChange: '바꾸기',
   mailThunderbirdClosed: 'Thunderbird가 꺼져 있어 새 메일을 받지 못하고 있습니다.',
   mailThunderbirdStart: 'Thunderbird 켜기',
   mailWaitingThunderbird: 'Thunderbird가 아직 메일함을 받는 중입니다. 다 받으면 메일 수를 셉니다.',
@@ -623,6 +625,7 @@ const ko = {
     `감시 중 · 바뀐 것 ${changed}${unreadable ? ` · 읽을 수 없음 ${unreadable}` : ''}${next ? ` · 다음 빌드 ${next}` : ''}`,
   watchFolder: '빌드한 폴더',
   watchNoFolders: '이 워크스페이스에 빌드한 폴더가 없습니다. 폴더를 먼저 빌드하세요.',
+  watchMailOnly: '메일 워크스페이스는 폴더를 넣지 않고, 연결한 메일함을 따라 새 메일을 읽습니다. 아래에서 메일을 언제 읽을지 고르세요.',
   watchUnreadable: (error: string) => `폴더를 읽을 수 없어 빌드하지 않습니다: ${error}`,
 };
 
@@ -924,7 +927,7 @@ const en: Words = {
   mentions: (n) => `names ${n} other document${n === 1 ? '' : 's'}`,
   matchedBy: (how) => `Matched by: ${how}`,
   similarScore: (s) => `Similarity ${s}`,
-  legendCites: 'Cites (arrow points to the cited)',
+  legendCites: 'Cites or replies (arrow points to the cited, or to the mail answered)',
   legendSimilar: 'Similar content',
   openOutline: 'Open',
   outlineTitle: 'Outline',
@@ -1085,6 +1088,8 @@ const en: Words = {
   mailThunderbirdHow: 'The free mail app Thunderbird (by Mozilla) connects Gmail, Outlook, Naver or any mail you use. You sign in within Thunderbird, so no password is kept here; the mail Thunderbird receives is read in, new mail too.',
   mailThunderbirdNone: 'No mail account to connect yet. Add your Gmail or Outlook account in Thunderbird with the button below.',
   mailThunderbirdConnected: 'Connected',
+  mailModeIs: (mode) => `New mail: ${mode === 'manual' ? 'read only when asked' : mode === 'daily' ? 'read once a day' : 'read as it comes in'}`,
+  mailModeChange: 'Change',
   mailThunderbirdClosed: 'Thunderbird is closed, so no new mail is coming in.',
   mailThunderbirdStart: 'Start Thunderbird',
   mailWaitingThunderbird: 'Thunderbird is still downloading this mailbox. It is counted once that is done.',
@@ -1240,6 +1245,7 @@ const en: Words = {
     `Watching · ${changed} changed${unreadable ? ` · ${unreadable} cannot be read` : ''}${next ? ` · next ${next}` : ''}`,
   watchFolder: 'A folder built here',
   watchNoFolders: 'No folder has been built into this workspace yet. Build one first.',
+  watchMailOnly: 'A mail workspace takes no folder: it follows the mailbox connected to it. Choose below when its new mail is read.',
   watchUnreadable: (error) => `Its folder cannot be read, so nothing is built: ${error}`,
 };
 

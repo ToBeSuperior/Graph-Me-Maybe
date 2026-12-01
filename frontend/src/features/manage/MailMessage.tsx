@@ -6,8 +6,8 @@ import { Link } from 'react-router-dom';
 import type { DocumentGraph } from '../../api/client';
 import { FileIcon } from '../../components/docs';
 import { kindOf } from '../../graph/outline';
-import { cn, shownName } from '../../lib/format';
-import { useT } from '../../lib/i18n';
+import { changedAt, cn, shownName } from '../../lib/format';
+import { useLang, useT } from '../../lib/i18n';
 import { useCorpusMap } from '../../lib/queries';
 
 const header = (graph: DocumentGraph) => graph.nodes.find((n) => kindOf(n) === 'Document')?.properties ?? {};
@@ -39,7 +39,11 @@ export function MailMessage({ id, name, graph, actions }: {
  * its pages: on its own page and in the search's preview. */
 export function MailContent({ id, graph, className }: { id: string; graph: DocumentGraph; className?: string }) {
   const t = useT();
+  const { lang } = useLang();
   const p = header(graph);
+  // Sent at, in this computer's time and the page's language; as written when it cannot be read.
+  const sentAt = Date.parse(String(p.meta_mail_date ?? ''));
+  const sent = Number.isNaN(sentAt) ? list(p.meta_mail_date) : changedAt(sentAt / 1000, lang, true);
   const map = useCorpusMap().data;
   // Only the files the message carried (matched "embedded"); a document it merely names by number
   // is linked too, and is not an attachment.
@@ -50,7 +54,7 @@ export function MailContent({ id, graph, className }: { id: string; graph: Docum
     .sort((a, b) => Number(a.properties.meta_body_index) - Number(b.properties.meta_body_index));
   const rows: [string, string][] = [
     [t('mailFrom'), list(p.meta_mail_from)], [t('mailTo'), list(p.meta_mail_to)],
-    [t('mailCc'), list(p.meta_mail_cc)], [t('mailDate'), list(p.meta_mail_date)],
+    [t('mailCc'), list(p.meta_mail_cc)], [t('mailDate'), sent],
   ];
   return (
     <div className={cn('space-y-4 text-sm', className)}>

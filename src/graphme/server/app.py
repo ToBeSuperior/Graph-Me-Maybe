@@ -101,6 +101,7 @@ from graphme.server.jobs import (
 from graphme.server.settings import changed, described, from_here, home_of, preflight_behind
 from graphme.server.state import SPACE_WAIT, Demo
 from graphme.server.threads import ThreadStore, question_of
+from graphme.server.watch import MAIL_BEFORE
 
 WEB = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 """The web app as a checkout builds it (`npm run build` in `frontend/`); an installed package
@@ -580,7 +581,8 @@ def create_app(
     # Mail accounts, each read into a workspace of its own ------------------------------------
 
     def shown_accounts() -> list[dict[str, Any]]:
-        return [{**a, "waiting": len(a.get("pending") or [])}
+        # An account kept with no mode fetches as mail comes (`watch.MAIL_BEFORE`).
+        return [{**a, "waiting": len(a.get("pending") or []), "mode": a.get("mode") or MAIL_BEFORE}
                 for a in demo.mail_accounts().listed()]
 
     @v1.get("/mail/accounts", response_model=list[api.MailAccount])

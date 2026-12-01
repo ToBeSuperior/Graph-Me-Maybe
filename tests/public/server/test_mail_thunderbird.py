@@ -165,3 +165,12 @@ def test_start_at_login_is_asked_and_set_from_the_page(
     assert thunderbird.put("/v1/login-item", json={"enabled": True},
                            headers={"Origin": "https://elsewhere.invented"}).status_code == 403
 
+
+
+def test_an_account_says_when_its_new_mail_is_read(thunderbird: TestClient) -> None:
+    [found] = thunderbird.get("/v1/mail/thunderbird").json()
+    thunderbird.post("/v1/mail/thunderbird", json={"directory": found["directory"]})
+
+    [account] = thunderbird.get("/v1/mail/accounts").json()
+
+    assert account["mode"] == "on_change"  # a Thunderbird account reads new mail as it comes

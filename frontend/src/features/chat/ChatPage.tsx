@@ -17,14 +17,15 @@ import { Composer } from './Composer';
 import { ThreadList, ThreadMenu } from './ThreadList';
 import { Turn } from './Turn';
 import { useConversation } from './useConversation';
+import type { PeriodAsked } from './period';
 
 /** What a page opened at a conversation's address may carry: its first question, to ask. */
-export interface Asking { ask: string; k?: number }
+export interface Asking { ask: string; k?: number; period?: PeriodAsked }
 
 /** A conversation begun for a question, and where it is opened to ask it. */
-export async function fromAddress(question: string, k: number, scope: string[] | null = null) {
+export async function fromAddress(question: string, k: number, scope: string[] | null = null, period: PeriodAsked = {}) {
   const thread = await call(api.POST('/v1/threads', { body: { scope } }));
-  return { path: `/c/${thread.id}`, state: { ask: question, k } satisfies Asking };
+  return { path: `/c/${thread.id}`, state: { ask: question, k, period } satisfies Asking };
 }
 
 /** Where a picked document is: which turn, which row of it. */
@@ -49,9 +50,9 @@ export function ChatPage({ id }: { id: string }) {
   useEffect(() => {
     if (!asking || started.current || !kept || map.isPending) return;
     started.current = true;
-    const k = (location.state as Asking).k;
+    const { k, period } = location.state as Asking;
     navigate(location.pathname, { replace: true, state: null }); // a reload does not ask again
-    askNow(asking, k);
+    askNow(asking, k, undefined, period);
   }, [asking, kept, map.isPending, askNow, navigate, location]);
 
   // On a wide screen the newest turn's first document is open on the right -- and once its answer

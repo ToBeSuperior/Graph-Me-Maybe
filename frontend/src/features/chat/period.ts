@@ -23,3 +23,17 @@ export function periodAsked(choice: PeriodChoice, today = new Date()): PeriodAsk
   }
   return { ...(choice.since ? { since: choice.since } : {}), ...(choice.until ? { until: choice.until } : {}), read_period: false };
 }
+
+/** The period as the home question's address carries it (`&since=&until=&all=1`), so the
+ * conversation it begins asks its first turn with it. */
+export function periodToAddress(asked: PeriodAsked): string {
+  return [asked.since && `since=${asked.since}`, asked.until && `until=${asked.until}`,
+    asked.read_period === false && 'all=1'].filter(Boolean).map((p) => `&${p}`).join('');
+}
+
+export function periodFromAddress(params: URLSearchParams): PeriodAsked {
+  const day = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
+  const since = day(params.get('since'));
+  const until = day(params.get('until'));
+  return { ...(since ? { since } : {}), ...(until ? { until } : {}), ...(params.get('all') === '1' ? { read_period: false } : {}) };
+}

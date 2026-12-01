@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { api, call, errorText } from '../../api/client';
 import { Button, Empty } from '../../components/ui';
 import { useT } from '../../lib/i18n';
-import { keys, useWatch, useWatchFolders } from '../../lib/queries';
+import { keys, useMailWorkspace, useWatch, useWatchFolders } from '../../lib/queries';
 import type { WatchTarget } from '../../lib/watch';
 import { DeleteDocument } from './DeleteDocument';
 import { PageHeader } from './ManageLayout';
@@ -38,6 +38,8 @@ export function WatchPage() {
       return true;
     } catch (error) { toast.error(t('watchFailed'), { description: errorText(error) }); return false; }
   };
+  // a mail workspace takes no folder: its mailbox is what it follows
+  const mailOnly = useMailWorkspace();
   const add = async () => {
     if (!picked) return;
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
@@ -66,7 +68,7 @@ export function WatchPage() {
             </select>
             <Button type="submit"><Plus className="size-4" />{t('watchAdd')}</Button>
           </form>
-        ) : !folders.length && <p className="text-sm text-muted">{t('watchNoFolders')}</p>}
+        ) : !folders.length && <p className="text-sm text-muted">{t(mailOnly ? 'watchMailOnly' : 'watchNoFolders')}</p>}
         {!data?.length ? <Empty title={t('watchEmpty')} /> : (
           <div className="overflow-hidden rounded-xl border border-line bg-panel">
             <div className="grid grid-cols-[minmax(0,1fr)_110px_220px_80px_110px_72px] gap-2 border-b border-line bg-subtle px-3 py-2 text-2xs font-medium text-faint uppercase max-md:hidden">

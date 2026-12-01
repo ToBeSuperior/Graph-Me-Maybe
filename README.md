@@ -2,10 +2,10 @@
 
 # Graph-Me-Maybe
 
-**Turn a folder of PDF, Word, PowerPoint and Excel files into one knowledge graph, and ask it questions.**
+**Turn your PDF, Word, PowerPoint and Excel files — and your mail — into one knowledge graph, and ask it questions.**
 
 [![Website](https://img.shields.io/badge/website-graphme.io-4F46E5)](https://graphme.io)
-[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE.md)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
 [![Neo4j 5.26](https://img.shields.io/badge/Neo4j-5.26-018bff)](https://neo4j.com/)
 ![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
@@ -13,6 +13,8 @@
 [Website](https://graphme.io) ·
 [Live demo](https://graphme.io/demo/en/) ·
 [Benchmarks](https://graphme.io/benchmarks/) ·
+[What it does](#-what-it-does) ·
+[Try it](#-things-to-try) ·
 [Install](#-install-the-app) ·
 [Usage](#-usage) ·
 [How it works](#-how-it-works) ·
@@ -30,39 +32,86 @@
 
 ---
 
-Graph-Me-Maybe is a local-first app. It reads each document the way a person would — as rendered
-pages — works out what sits under what, links documents that cite or resemble each other, and stores
-all of it in a single Neo4j graph. A question is answered from that graph with its sources: the
-documents that match, and the documents linked to them.
+Graph-Me-Maybe is a desktop app that reads your documents the way a person does — as rendered
+pages — and answers questions about them with the exact page, slide, cell or paragraph behind each
+statement. It links documents that cite or resemble each other into one graph, so an answer can
+follow a memo to the specification it names. It runs on your computer: the graph, the search and
+your files stay there.
 
-Your documents, the graph and your keys stay on your machine. Only the model and embedding calls
-leave it, to the provider you choose.
+## ✨ What it does
 
-## ✨ Features
+### Reads documents as you see them
 
-- **Every common format, one graph.** PDF, DOCX, PPTX, XLSX and Hangul (HWP, HWPX), including files embedded inside other files
-  (a workbook in a deck, a PDF in a memo).
-- **Structure read off the page.** A vision-language model reads each rendered page and decides the
-  outline — headings, sections, what a table or a figure belongs to — instead of trusting styles or
-  font sizes.
-- **Documents linked to each other.** A document that names another by number or title is linked to
-  it; documents with similar content are linked too. Answers follow those links.
-- **Hybrid retrieval.** Vector search and full-text search (BM25) run side by side in Neo4j and are
-  fused with weighted reciprocal rank fusion. A question about nothing in the graph gets "no related
-  documents", not a guess.
-- **Search on this machine.** Passages are embedded by a small model run locally (a general one by
-  default, or one for Korean), so searching needs no key and sends nothing out. OpenAI or Gemini
-  embeddings remain a choice.
-- **Your cloud drives.** Box Drive, Google Drive for desktop and OneDrive (with the SharePoint
-  libraries it syncs) are browsed in the app as folders and built from; Box can also be signed in to
-  directly. A file kept online only is given back to the cloud once read, so a large folder does not
-  fill the disk.
-- **Workspaces.** Graphs kept apart, each with its own documents and links, switched in seconds.
-- **A desktop app.** One-line installers for macOS and Windows; the graph database (Neo4j) is
-  installed and run by the app itself, with no Docker and no account.
-- **Open graph.** Export to a `neo4j-admin` import bundle, a `.dump` for Neo4j Desktop or Aura, or
-  upload straight to Aura — Neo4j's own GraphRAG retrievers work on it with no code from here.
-- **CLI, Python API and HTTP API** over the same pipeline and the same graph.
+- **Every common format, one graph.** PDF, Word, PowerPoint, Excel and Hangul (HWP, HWPX), scanned
+  PDFs, and files embedded inside other files (a workbook in a deck, a PDF in a memo).
+- **Structure read off the page.** A vision-language model reads each rendered page and decides what
+  sits under what — headings, sections, which note belongs to which table — instead of trusting
+  styles or font sizes.
+- **Tables, charts and pictures too.** A value in a chart, a cell in a table or a label in a diagram
+  can be found and cited, and is highlighted on the page it came from.
+
+### Answers with its sources
+
+- **Documents and an answer.** A question returns the documents that match, the documents linked to
+  them, and an answer that cites them. Each statement is checked against the passages and marked
+  ✓ when they bear it out, ⚠ when they do not.
+- **Hybrid search.** Vector and full-text search run side by side and are fused; a question about
+  nothing in the graph gets "no related documents", not a guess.
+- **A period, said or chosen.** "Mail from last month", "the Q3 2025 reports", "latest" — the period
+  a question names is read from it, or picked beside the box (last week, month, 3 months, year, or
+  two dates). A mail counts by when it was sent, a file by when it was last changed.
+- **Conversations.** A follow-up is asked after the turns before it, and a conversation can be kept
+  to the files you drop on it.
+
+### Takes documents from where they already are
+
+- **Folders and cloud drives.** A local folder, or the folders Google Drive, OneDrive and SharePoint,
+  Box, Dropbox, iCloud Drive and Synology Drive sync to this computer. A file kept online only is
+  given back to the cloud once read, so a large drive does not fill the disk.
+- **Mail, through Thunderbird.** Gmail, Outlook, Naver or any other mailbox, connected in
+  Thunderbird — the free mail app the app installs for you — so no password is kept here. Replies
+  are linked as one conversation and attachments are read as documents under their mail.
+- **Kept up to date.** A folder or a mailbox can be built again by itself when it changes, or daily;
+  only the pages that changed are read again.
+
+### Stays on your machine
+
+- **Local graph and local search.** The app installs and runs its own Neo4j (no Docker, no account)
+  and a small search model, so searching needs no key and sends nothing out. Only a page being read
+  and a question being answered go to the model provider you choose.
+- **An API key, or a subscription you already have.** Pages are read and answers written by OpenAI,
+  Anthropic or Gemini with your key, or — an advanced option, off by default — on a Claude, ChatGPT
+  or Gemini subscription you already pay for, with no per-page cost. Subscriptions are meant for the
+  providers' own apps, so this may be against their terms; see the
+  [user guide](docs/user-guide.md#subscription-accounts-advanced) before turning it on.
+- **Workspaces.** Graphs kept apart — a project, a client, a mailbox — switched in seconds.
+
+### Works with your other tools
+
+- **Right-click any file** in Finder or Explorer and choose **Ask Graph-Me-Maybe** to ask about it in
+  a small window.
+- **Claude Code, Claude Desktop and Cursor** search and read your documents through MCP.
+- **CLI, Python and HTTP APIs** over the same graph.
+- **An open graph.** Export to a `neo4j-admin` import bundle, a `.dump` for Neo4j Desktop or Aura, or
+  straight to Aura — Neo4j's own GraphRAG retrievers work on it with no code from here.
+
+## 🧪 Things to try
+
+After installing, open **Ask** and press **Try sample documents**: the app writes a small invented
+company's specifications, procedures, test records, meeting decks and reports, reads them, and is
+ready for questions.
+
+| Try | Ask or do | What you see |
+|---|---|---|
+| A fact in a specification | *What pressure does the leak test use?* | the answer, the specification it came from, and the sentence highlighted on its page |
+| A value in a spreadsheet | *Which valve failed the leak test, and by how much?* | the row of the test record, cited and highlighted on the sheet |
+| Documents that cite each other | *What does the work order require, and which procedure does it follow?* | the work order found first, the procedure and specification it names inside it as linked documents |
+| A follow-up | *And how long is the pressure held?* | the same conversation, answered from what was asked before |
+| One document only | ⋯ › **Ask only this** on a found document | every later question kept to that file |
+| A file from your desktop | right-click it › **Ask Graph-Me-Maybe** | a small window asking about that file alone |
+| The links between documents | **Manage › Links** | every document as a node, cites, replies and look-alikes as edges, in 2D or 3D |
+| Your own folder | drop it on the box, or **Manage › Add folder** | it is read, linked and ready to ask |
+| Your mail | **Manage › Mail › Connect Gmail and Outlook with Thunderbird** | then ask *What did the supplier ask for last week?* |
 
 ## 📦 Install the app
 
@@ -82,8 +131,9 @@ curl -fsSL https://raw.githubusercontent.com/ToBeSuperior/Graph-Me-Maybe/main/in
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/ToBeSuperior/Graph-Me-Maybe/main/install.ps1 | iex"
 ```
 
-Then open **Graph-Me-Maybe** from Applications (macOS) or the Start menu (Windows), and put your
-model key in **Manage › Keys and model**. Try it with **Try sample documents** on the Ask tab.
+Then open **Graph-Me-Maybe** from Applications (macOS) or the Start menu (Windows) and, in
+**Manage › Keys and model**, put in an OpenAI, Anthropic or Gemini key — or turn on a subscription
+under **Advanced**.
 
 > [!NOTE]
 > On Windows, install from PowerShell, not inside WSL. Updating, uninstalling, where the app keeps
@@ -91,28 +141,42 @@ model key in **Manage › Keys and model**. Try it with **Try sample documents**
 
 ## 🚀 Usage
 
-### The app
+A tour of every screen is in [docs/user-guide.md](docs/user-guide.md).
 
-Drop a folder of documents on the **Ask** tab (or use the sample documents), wait for it to be read,
-and ask a question. A question begins a conversation kept on this computer, and a follow-up is asked
-after the turns before it. The answer cites its documents and marks each statement the passages bear
-out ✓ or not ⚠; files dropped on the box, or a found document's **Ask only this**, narrow the
-conversation to them. Right-click a file in Finder or Explorer and choose **Ask Graph-Me-Maybe** to
-ask about it in a small window kept above the others (turned on in **Manage › Keys and model ›
-Advanced settings**). The documents found are
-shown as folders by how they were reached — found by the question, linked to those, linked to those in turn — with the
-matching passage highlighted on the rendered page. **Manage** holds the document list, the map of
-links, each document's outline, the cloud drives, export, keys and model, and the danger zone; the
-last build's result (how many went in, and why each failure failed) stays in its side menu. The
-workspace open is named in the top bar, where another is opened or made. A tour of every screen is in
-[docs/user-guide.md](docs/user-guide.md).
+### Ask
+
+Drop a folder of documents on the **Ask** tab, wait for it to be read, and ask. The documents found
+are shown as folders by how they were reached — found by the question, linked to those, linked to
+those in turn — with the matching passage highlighted on the rendered page on the right. Files
+dropped on the box, or a found document's **Ask only this**, keep the conversation to them; **Period**
+beside the box keeps it to some dates.
+
+### Manage
+
+The document list, the map of links, each document's outline, the cloud drives, mail, automatic
+builds, export, keys and model, and the danger zone. The workspace open is named in the top bar,
+where another is opened or made.
+
+### Right-click a file
+
+Turned on in **Manage › Keys and model › Advanced settings**. On Windows it is in the right-click
+menu at once (on Windows 11, under **Show more options**).
 
 > [!TIP]
 > On macOS, **Ask Graph-Me-Maybe** first shows under **Finder › Services** (also at the bottom of a
 > folder's right-click menu). To have it in every file's right-click menu, right-click a file, choose
 > **Quick Actions › Customize…**, and tick **Ask Graph-Me-Maybe** (System Settings › Extensions ›
-> Finder). On Windows it is in the right-click menu as soon as it is turned on (on Windows 11, under
-> **Show more options**).
+> Finder).
+
+### Claude Code, Claude Desktop and Cursor
+
+```bash
+graphme mcp install --client claude-code   # or claude-desktop, cursor
+graphme doctor                             # what is ready and what is not, each with its fix
+```
+
+The client can then search your documents, read an outline and a part of it, look at a page, and
+add a folder. Details in the [user guide](docs/user-guide.md#using-it-from-claude-code-claude-desktop-or-cursor).
 
 ### Command line
 
@@ -122,8 +186,6 @@ The CLI uses the same graph as the app.
 graphme build-graph ./docs            # read a folder, put it in the graph, link and embed it
 graphme ask "What pressure does the leak test use?"
 graphme export-corpus ./out --dump    # one .dump file for Neo4j Desktop or Aura
-graphme doctor                        # what is ready and what is not, each with its fix (--json)
-graphme mcp install --client cursor   # add it to claude-code, claude-desktop or cursor
 graphme --help                        # every command
 ```
 
@@ -186,10 +248,11 @@ full contract is at `/docs` and in [`src/graphme/server/models.py`](src/graphme/
 | Format | Read | Drawn by | Notes |
 |---|---|---|---|
 | PDF | text, tables, images, attachments, scanned pages | PyMuPDF; scanned pages read by the page-reading model | text read off a scan is marked as the model's reading |
-| DOCX | paragraphs, tables, pictures, embedded files | browser viewer (WASM) | headers, footers and comments are not extracted |
+| DOCX | paragraphs, tables, pictures, embedded files | browser viewer (WASM) | |
 | PPTX | slides, shapes, tables, charts, pictures, embedded files | browser viewer (WASM) | slides keep their order |
-| XLSX | sheets, tables, charts, pictures, formulas, embedded files | browser viewer (WASM) | formulas are linked, not recalculated |
-| HWP, HWPX | what the page shows, read as a PDF | rhwp (WASM) in the browser, printed to PDF | text rhwp leaves undrawn is read from the file and set on pages after the print, without its place on the page |
+| XLSX | sheets, tables, charts, pictures, formulas, embedded files | browser viewer (WASM) | a formula links the cells it reads |
+| HWP, HWPX | what the page shows, read as a PDF | rhwp (WASM) in the browser, printed to PDF | |
+| Mail (from Thunderbird) | headers, body, attachments | not drawn | attachments are read as documents under their mail |
 
 ## ⚙️ Configuration
 
@@ -261,21 +324,6 @@ written here (invented data only, a failing test first), and how a pull request 
 also read the [Code of Conduct](CODE_OF_CONDUCT.md); security issues go to
 [SECURITY.md](SECURITY.md), not to public issues.
 
-## ⚠️ Known limitations
-
-- OpenAI is the only provider checked against live calls; the Anthropic and Gemini paths are covered
-  by recorded-response tests only.
-- Office files are drawn by a browser-based viewer, so DOCX pagination and PPTX effects are close to,
-  not pixel-identical with, Word and PowerPoint.
-- Formulas are linked, not recalculated; Excel's calculation engine is not replaced.
-- The outline is read page by page by a model; a page the model gives no usable answer for stays
-  flat and is reported as `hierarchy_page_unread`.
-- Mixed-column layouts and borderless tables in PDFs are read on a best-effort basis.
-- The `.dump` export is checked by loading it into an empty Neo4j 5.26; Aura upload has not been
-  checked end to end.
-- Giving a cloud file back after it is read works on macOS (Box Drive, Google Drive, OneDrive) and,
-  on Windows, for OneDrive only; OneDrive/SharePoint has been checked with invented folders only.
-
 ## 🔒 Security and data
 
 - Never commit `.env`, real documents, API keys or OAuth files.
@@ -287,7 +335,7 @@ also read the [Code of Conduct](CODE_OF_CONDUCT.md); security issues go to
 
 ## 📜 License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): free for personal study, research, education,
-non-profit organisations and public institutions to use, change and share; not for commercial use or
-use in a company's business. The bundled document viewer is MIT-licensed; Neo4j and Java are fetched
-from their publishers under their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[Apache License 2.0](LICENSE.md). PDFs are read with PyMuPDF, which is installed as a dependency
+under its own license (GNU AGPL 3.0, or Artifex's commercial license). The bundled document viewer
+is MIT-licensed; Neo4j, Java, llama.cpp and the search models are fetched from their publishers
+under their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

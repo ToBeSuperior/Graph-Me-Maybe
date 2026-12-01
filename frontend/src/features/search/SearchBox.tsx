@@ -6,6 +6,8 @@ import { useNavigate } from 'react-router-dom';
 import { Button, Kbd } from '../../components/ui';
 import { cn } from '../../lib/format';
 import { useT } from '../../lib/i18n';
+import { periodAsked, periodToAddress, type PeriodAsked, type PeriodChoice } from '../chat/period';
+import { PeriodDates, PeriodSelect } from '../chat/PeriodPicker';
 
 export const TOP_K = [5, 10, 15, 20];
 export const DEFAULT_K = 5;
@@ -17,9 +19,9 @@ export const topKOf = (value: string | null) => (TOP_K.includes(Number(value)) ?
 
 export function useAsk() {
   const navigate = useNavigate();
-  return useCallback((question: string, topK = DEFAULT_K) => {
+  return useCallback((question: string, topK = DEFAULT_K, period: PeriodAsked = {}) => {
     const q = question.trim();
-    if (q) navigate(`/?q=${encodeURIComponent(q)}&k=${topK}`);
+    if (q) navigate(`/?q=${encodeURIComponent(q)}&k=${topK}${periodToAddress(period)}`);
   }, [navigate]);
 }
 
@@ -28,6 +30,7 @@ export function SearchBox({ large = false, autoFocus = false }: { large?: boolea
   const ask = useAsk();
   const [text, setText] = useState('');
   const [k, setK] = useState(DEFAULT_K);
+  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'question' });
   const box = useRef<HTMLInputElement>(null);
   // ⌘K / Ctrl+K anywhere puts the cursor in the question box.
   useEffect(() => {
@@ -38,8 +41,9 @@ export function SearchBox({ large = false, autoFocus = false }: { large?: boolea
     return () => removeEventListener('keydown', key);
   }, []);
   return (
+    <div>
     <form
-      onSubmit={(e) => { e.preventDefault(); ask(text, k); }}
+      onSubmit={(e) => { e.preventDefault(); ask(text, k, periodAsked(period)); }}
       className={cn('group flex items-center gap-2 rounded-xl border border-line bg-panel shadow-sm transition-shadow',
         'focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/10', large ? 'h-14 px-4' : 'h-10 px-3')}
     >
@@ -54,6 +58,7 @@ export function SearchBox({ large = false, autoFocus = false }: { large?: boolea
         aria-label={t('askPlaceholder')}
         className={cn('min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint', large ? 'text-lg' : 'text-sm')}
       />
+      <PeriodSelect value={period} onChange={setPeriod} />
       <label className="flex shrink-0 items-center gap-1 text-xs text-faint" title={t('topKTip')}>
         <span className="hidden sm:inline">{t('topK')}</span>
         <select value={k} onChange={(e) => setK(Number(e.target.value))}
@@ -67,5 +72,7 @@ export function SearchBox({ large = false, autoFocus = false }: { large?: boolea
         {large ? <>{t('askSend')}<CornerDownLeft className="size-3.5" /></> : <ArrowRight className="size-3.5" />}
       </Button>
     </form>
+    <PeriodDates value={period} onChange={setPeriod} />
+    </div>
   );
 }

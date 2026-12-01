@@ -18,6 +18,14 @@ describe('mailTree', () => {
     ]);
   });
 
+  it('puts an attachment under the row its mail is folded into as a version', () => {
+    const rows = [
+      { ...row('sheet', { attached_to: 'old-copy' }) },
+      { ...row('notice'), versions: [{ document_id: 'old-copy' }] },
+    ];
+    expect(mailTree(rows).map(({ item, depth }) => [item.document_id, depth])).toEqual([['notice', 0], ['sheet', 1]]);
+  });
+
   it('leaves a row whose mail is not listed where it was', () => {
     const rows = [row('sheet', { attached_to: 'gone' }), row('re1', { thread: 'gone', modified: 5 })];
     expect(mailTree(rows).map(({ item, depth }) => [item.document_id, depth])).toEqual([['sheet', 0], ['re1', 0]]);

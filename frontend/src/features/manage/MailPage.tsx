@@ -11,6 +11,7 @@ import { Button, Input, Spinner } from '../../components/ui';
 import { useLang, useT } from '../../lib/i18n';
 import { keys } from '../../lib/queries';
 import { PageHeader } from './ManageLayout';
+import { Link } from 'react-router-dom';
 
 type Account = components['schemas']['MailAccount'];
 
@@ -162,6 +163,9 @@ function AccountCard({ account }: { account: Account }) {
   return (
     <section className="grid gap-2 rounded-xl border border-line bg-panel p-4" aria-label={account.address}>
       <h2 className="font-semibold">{account.address}</h2>
+      {/* when new mail comes in, and where that is changed */}
+      <p className="text-xs text-muted">{t('mailModeIs', account.mode)}{' '}
+        <Link to="/manage/watch" className="text-accent-fg hover:underline">{t('mailModeChange')}</Link></p>
       {account.state === 'counted' && count && (
         <>
           <p data-testid="mail-question">{count.attachment_bytes == null

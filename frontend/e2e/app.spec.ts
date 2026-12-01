@@ -99,6 +99,17 @@ test('a period chosen beside the box is what the next turn is kept to', async ({
   expect(fake.turns.at(-1)?.period).toEqual({});
 });
 
+test('a period chosen on the home box keeps the first turn to it', async ({ page }) => {
+  const fake = await fakeApi(page);
+  await page.goto('/');
+  await page.getByRole('combobox', { name: '기간' }).selectOption({ label: '최근 1개월' });
+  await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('유지 시간은?');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => fake.turns.at(-1)?.question).toBe('유지 시간은?');
+  const kept = fake.turns.at(-1)?.period as { since?: string; until?: string };
+  expect(kept.since && kept.until && kept.since < kept.until).toBeTruthy();
+});
+
 test('a reload shows what was found and answered without asking again', async ({ page }) => {
   const fake = await fakeApi(page);
   await page.goto(`/?q=${encodeURIComponent('시험 압력은?')}&k=5`);
@@ -1135,6 +1146,7 @@ test('a message opens with its headers, body and attachments', async ({ page }) 
   await page.goto('/manage/docs/msg');
   await expect(page.getByRole('heading', { name: 'Invented valve order' })).toBeVisible();
   const headers = page.getByTestId('mail-headers');
+  await expect(headers).toContainText('Jan 5, 2026');  // when it was sent, as people read a date
   await expect(headers).toContainText('lee@invented.test');
   await expect(headers).toContainText('kim@invented.test');
   await expect(page.getByText('Please confirm the invented order.')).toBeVisible();
