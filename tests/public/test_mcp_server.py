@@ -385,3 +385,13 @@ def test_an_attachment_is_named_as_its_reader_knows_it() -> None:
                        ("linked_documents", {"document_id": "doc-1"})]:
         refused, text, _ = call(_AttachedV1(), tool, **args)
         assert not refused and ".emb" not in text and (".docx" in text or ".pdf" in text), tool
+
+
+def test_a_search_kept_to_a_period_passes_its_days(v1: FakeV1) -> None:
+    refused, text, _ = call(v1, "search", question="invented", top_k=3, workspace="Side notes",
+                            since="2026-11-01", until="2026-11-30")
+
+    assert not refused, text
+    assert ("POST", "http://127.0.0.1:1/v1/search",
+            {"question": "invented", "documents": 3, "workspace": "w-side",
+             "since": "2026-11-01", "until": "2026-11-30"}) in v1.sent

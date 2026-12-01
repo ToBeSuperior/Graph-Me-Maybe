@@ -6,7 +6,13 @@ and the hierarchy pass cannot tell the two apart.
 """
 from __future__ import annotations
 
+import multiprocessing
+import os
+import sys
+import threading
 from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import pymupdf
@@ -21,6 +27,37 @@ PREVIEW_DPI = 96
 """A page drawn for a reader to look at, not read."""
 
 
+RASTER_PROCESSES = min(os.cpu_count() or 1, 8)
+"""pymupdf holds the GIL while it rasters, so documents read side by side in threads would
+draw one page at a time across the whole process; other processes draw in parallel."""
+_pool: ProcessPoolExecutor | None = None
+_pool_lock = threading.Lock()
+
+
+def _raster_pool() -> ProcessPoolExecutor | None:
+    """The process-wide pool, started on first use; none in a frozen app, which cannot start
+    a Python of its own."""
+    global _pool
+    if getattr(sys, "frozen", False):
+        return None
+    with _pool_lock:
+        if _pool is None:
+            _pool = ProcessPoolExecutor(RASTER_PROCESSES,
+                                        mp_context=multiprocessing.get_context("spawn"))
+        return _pool
+
+
+def _drawn_page(source: str, offset: int, dpi: int) -> tuple[int, int, bytes]:
+    """Page `offset` (from 0) rastered: width, height and PNG. Top-level, so a spawned
+    process can be handed it.
+    ponytail: the file is opened once per page, a per-process open document if opening
+    a large PDF shows up next to drawing its page."""
+    with pymupdf.open(source) as document:  # type: ignore[no-untyped-call]
+        pixmap = document.load_page(offset).get_pixmap(
+            dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+        return pixmap.width, pixmap.height, pixmap.tobytes("png")
+
+
 class PdfPageRenderer:
     """Every page of a PDF, drawn once."""
 
@@ -32,20 +69,23 @@ class PdfPageRenderer:
     ) -> tuple[RenderedPage, ...]:
         if document_format is not DocumentFormat.PDF:
             raise ValueError(f"{document_format} is not a PDF")
-        pages: list[RenderedPage] = []
         with pymupdf.open(source) as document:  # type: ignore[no-untyped-call]
-            for offset in range(document.page_count):
-                page = document.load_page(offset)
-                pixmap = page.get_pixmap(dpi=self._dpi, colorspace=pymupdf.csRGB, alpha=False)
-                pages.append(
-                    RenderedPage(
-                        index=offset + 1,
-                        width=pixmap.width,
-                        height=pixmap.height,
-                        png=pixmap.tobytes("png"),
-                    )
-                )
-        return tuple(pages)
+            count = document.page_count
+        arguments = ([str(source)] * count, range(count), [self._dpi] * count)
+        pool = _raster_pool()
+        try:
+            drawn = list(pool.map(_drawn_page, *arguments)) if pool else None
+        except BrokenProcessPool:  # a worker died or could not start: draw here instead
+            global _pool
+            with _pool_lock:
+                _pool = None
+            drawn = None
+        if drawn is None:
+            drawn = list(map(_drawn_page, *arguments))
+        return tuple(
+            RenderedPage(index=offset + 1, width=width, height=height, png=png)
+            for offset, (width, height, png) in enumerate(drawn)
+        )
 
     def preview(self, source: Path, document_format: DocumentFormat, index: int) -> bytes:
         """Page `index` (from 1) alone, at PREVIEW_DPI."""

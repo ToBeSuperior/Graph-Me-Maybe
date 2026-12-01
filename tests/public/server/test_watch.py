@@ -20,12 +20,13 @@ from graphme.server.mail_sync import MailSync
 from graphme.server.state import Demo
 from graphme.server.watch import SETTLE_MINUTES, Watcher, WatchTarget, next_daily
 from graphme.server.workspaces import FIRST
-from tests.fakes.imap import FakeImap
 from tests.public.server.conftest import until
 from tests.public.server.test_mail_accounts import (  # noqa: F401
     ADDRESS,
+    Box,
     _raw,
-    fake,
+    box,
+    boxes,
     mail,
 )
 from tests.public.server.test_mail_sync import _connected, _read_as_their_files
@@ -223,12 +224,12 @@ def test_a_daily_target_needs_its_time(
     assert said.status_code == 400
 
 
-def test_a_new_mail_account_waits_to_be_asked(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo
+def test_an_account_set_to_wait_is_read_only_when_asked(
+    mail: TestClient, box: Box, workspace_demo: Demo
 ) -> None:
     account = _connected(mail, workspace_demo, automatic=False)
     before = workspace_demo.build.id
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
+    box.add(_raw("later", date(2026, 4, 1)))
 
     workspace_demo.mail_sync.tick()
 
@@ -238,8 +239,22 @@ def test_a_new_mail_account_waits_to_be_asked(
     assert len(list(workspace_demo.mail_accounts().messages(account["id"]).glob("*.eml"))) == 2
 
 
+def test_a_new_mail_account_reads_new_mail_by_itself(
+    mail: TestClient, box: Box, workspace_demo: Demo
+) -> None:
+    account = _connected(mail, workspace_demo)  # nothing chosen
+    before = workspace_demo.build.id
+    box.add(_raw("later", date(2026, 4, 1)))
+
+    workspace_demo.mail_sync.tick()
+
+    assert until(lambda: _built(workspace_demo, before)), workspace_demo.build
+    said = next(t for t in mail.get("/v1/watch").json() if t["id"] == account["id"])
+    assert said["mode"] == "on_change"
+
+
 def test_an_account_from_before_keeps_fetching_by_itself(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo, home: Path
+    mail: TestClient, box: Box, workspace_demo: Demo, home: Path
 ) -> None:
     account = _connected(mail, workspace_demo, automatic=False)
     kept = home / "mail_accounts.json"
@@ -248,7 +263,7 @@ def test_an_account_from_before_keeps_fetching_by_itself(
         item.pop("mode", None)  # written before an account had a mode
     kept.write_text(json.dumps(said), encoding="utf-8")
     before = workspace_demo.build.id
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
+    box.add(_raw("later", date(2026, 4, 1)))
 
     workspace_demo.mail_sync.tick()
 
@@ -559,7 +574,7 @@ def test_a_daily_time_is_the_clock_time_on_a_day_the_clocks_change() -> None:
 
 
 def test_a_daily_mail_account_fetches_once_its_time_has_come(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo, clock: Clock
+    mail: TestClient, box: Box, workspace_demo: Demo, clock: Clock
 ) -> None:
     account = _connected(mail, workspace_demo, automatic=False)
     accounts = workspace_demo.mail_accounts()
@@ -567,7 +582,7 @@ def test_a_daily_mail_account_fetches_once_its_time_has_come(
                     json={"mode": "daily", "at": "06:00"}).status_code == 200
     accounts._change(account["id"], last_checked="2026-05-03T07:00:00")
     workspace_demo._mail_sync = MailSync(accounts, workspace_demo, now=clock)
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
+    box.add(_raw("later", date(2026, 4, 1)))
     before = workspace_demo.build.id
 
     clock.now = datetime(2026, 5, 4, 5, 0)

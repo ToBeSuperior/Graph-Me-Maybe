@@ -64,3 +64,16 @@ def test_a_tables_text_is_read_once_not_once_a_cell(tmp_path: Path, monkeypatch:
     assert all(word in (table.text or "") for word in ("항목", "판정", "외관", "표면 양호"))
     inside = [r for r in map(pymupdf.Rect, reads) if r in pymupdf.Rect(72, 120, 480, 220)]
     assert len(inside) == 1  # the table's own, where every cell once took a read of its own
+
+
+def test_a_found_table_keeps_none_of_its_pages_glyphs(tmp_path: Path) -> None:
+    """The finder hangs every glyph of the page on each table it returns, and a document's
+    tables are all held until its last page is read: a long report's tables kept millions of
+    glyphs alive at once. A kept table holds its box and cells, nothing of the page."""
+    path = _report_with_a_table(tmp_path / "report.pdf")
+    with pymupdf.open(path) as document:
+        pages = PDFExtractor()._checked_tables(document)
+    tables = [table for page in pages for table in page]
+    assert len(tables) == 1
+    assert getattr(tables[0], "_chars", None) is None
+    assert getattr(tables[0], "textpage", None) is None

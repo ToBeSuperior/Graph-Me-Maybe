@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from graphme.adapters.local_models import LocalModels, ServerBuild
+from graphme.adapters.local_models import LocalModels, ServerBuild, server_build
 from graphme.providers import ModelFile
 
 WEIGHTS = b"invented weights " * 64
@@ -151,3 +151,44 @@ def test_the_app_ending_stops_the_search_model_servers_it_started(
     launcher.stop_started()
 
     assert stopped == ["neo4j", "models"]
+
+
+@pytest.mark.parametrize(("platform", "machine", "name"), [
+    ("win32", "AMD64", "win-vulkan-x64.zip"), ("win32", "ARM64", "win-vulkan-arm64.zip"),
+    ("linux", "x86_64", "ubuntu-vulkan-x64.tar.gz"),
+    ("linux", "aarch64", "ubuntu-vulkan-arm64.tar.gz"),
+    ("darwin", "arm64", "macos-arm64.tar.gz"),
+])
+def test_the_server_fetched_runs_on_whatever_graphics_the_machine_has(
+    platform: str, machine: str, name: str,
+) -> None:
+    # Vulkan reaches NVIDIA, AMD and Intel graphics through the display driver alone, and
+    # keeps llama.cpp's CPU backend for a machine with none; a Mac's build has Metal.
+    assert server_build(platform, machine).url.endswith(f"-bin-{name}")
+
+
+class _Ended(_Child):
+    def poll(self) -> int:  # type: ignore[override]
+        return 1
+
+
+def test_a_server_that_cannot_start_on_the_graphics_starts_again_on_the_cpu(
+    tmp_path: Path,
+) -> None:
+    archive = _server_archive()
+    build = ServerBuild(url=ARCHIVE_URL, sha256=hashlib.sha256(archive).hexdigest())
+    started: list[list[str]] = []
+
+    def popen(args: list[str], **_: Any) -> _Child:
+        started.append(args)
+        return _Ended() if len(started) == 1 else _Child()
+
+    models = LocalModels(tmp_path, fetch=_fetching(WEIGHTS, **{ARCHIVE_URL: archive}),
+                         build=build, popen=popen, platform="linux",
+                         healthy=lambda port: len(started) > 1)
+    models.install(MODEL)
+
+    assert models.serve(MODEL).endswith("/v1")
+    first, again = started
+    assert "--device" not in first
+    assert again[again.index("--device") + 1] == "none"

@@ -1,7 +1,7 @@
 // One turn of a conversation, top to bottom: the question, what it found, the answer. A turn
 // being asked shows its stage (finding, writing, checking) and can be stopped; a turn asked of
 // another graph than the one there is now says so and can be asked again.
-import { AlertTriangle, FolderSearch, RefreshCw, Square } from 'lucide-react';
+import { AlertTriangle, CalendarRange, FolderSearch, RefreshCw, Square } from 'lucide-react';
 import { memo, useCallback, useMemo, useState } from 'react';
 import type { Answer } from '../../api/client';
 import { Button, Empty, Skeleton, Spinner } from '../../components/ui';
@@ -10,6 +10,7 @@ import { answerPath, hopTrail, type TrailDoc } from '../../lib/hops';
 import { useT } from '../../lib/i18n';
 import { AnswerCard } from '../search/AnswerCard';
 import { firstRow, type Row } from '../search/ResultTree';
+import type { PeriodAsked } from './period';
 import { FoundCard } from './FoundCard';
 import type { Found, Stage } from './useTurnStream';
 
@@ -42,7 +43,7 @@ export const Turn = memo(function Turn({ turn, index = 0, stage, now, compact = 
   /** A document picked -- `cited` when picked from the answer. */
   onOpenDocument: (row: Row, cited: boolean, index: number) => void;
   onStop?: () => void;
-  onAskAgain: (question: string, documents?: number, exclude?: string[]) => void;
+  onAskAgain: (question: string, documents?: number, exclude?: string[], period?: PeriodAsked) => void;
   onOnly?: (doc: TrailDoc) => void;
   onWithout?: (doc: TrailDoc, question: string) => void;
 }) {
@@ -100,7 +101,21 @@ export const Turn = memo(function Turn({ turn, index = 0, stage, now, compact = 
             <Button className="mt-3" disabled={busy} title={waiting} onClick={again}><RefreshCw className="size-3.5" />{t('searchAgain')}</Button>
           </Empty>
         )
-      ) : !trail.rows.length ? (
+      ) : null}
+      {found?.period && (
+        <p role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <CalendarRange className="size-3.5 shrink-0" />
+          {found.period.kept
+            ? (found.period.said ? t('periodRead', found.period.said, found.period.since ?? '', found.period.until ?? '')
+              : t('periodKept', found.period.since ?? '', found.period.until ?? ''))
+            : t('periodEmpty', found.period.since ?? '', found.period.until ?? '')}
+          {found.period.kept && found.period.said && (
+            <button onClick={() => onAskAgain(question, undefined, exclude, { read_period: false })} disabled={busy} title={waiting}
+              className="font-medium text-accent-fg hover:underline disabled:cursor-not-allowed disabled:opacity-50">{t('periodDrop')}</button>
+          )}
+        </p>
+      )}
+      {!found ? null : !trail.rows.length ? (
         <Empty icon={<FolderSearch className="size-5" />} title={t('nothingFound')}>
           <p>{t('nothingFoundBody')}</p>
           <ul className="mt-2 list-disc space-y-1 text-left">

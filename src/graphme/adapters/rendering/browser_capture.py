@@ -1,8 +1,9 @@
 """Render one OOXML document to page images: the viewer bundle in a browser, through Playwright.
 
-    python -m graphme.adapters.rendering.browser_capture KIND SOURCE WORKSPACE WIDTH DPR
+    python -P browser_capture.py KIND SOURCE WORKSPACE WIDTH DPR
 
-Run in a process of its own so the caller's timeout can stop it. DIST_ROOT names the viewer
+Run in a process of its own so the caller's timeout can stop it, by path: it imports only
+the stdlib and Playwright, never the graphme package. DIST_ROOT names the viewer
 bundle; BROWSER_PATH, when set, the Chrome to draw with (else Playwright's own browser).
 
 Every render serves a site of its own: its document, page and plan, with the bundle read under

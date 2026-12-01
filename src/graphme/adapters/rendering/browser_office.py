@@ -229,7 +229,10 @@ def _run_capture(
             environment["BROWSER_PATH"] = chrome_executable
         completed = processes.run(
             [
-                sys.executable, "-m", "graphme.adapters.rendering.browser_capture",
+                # By path, not `-m`: the script needs only the stdlib and Playwright, and
+                # importing the graphme package first would delay every drawing; -P keeps
+                # this folder's modules off the path.
+                sys.executable, "-P", str(Path(__file__).with_name("browser_capture.py")),
                 kind, str(source), str(workspace), str(width), str(device_pixel_ratio),
             ],
             check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",

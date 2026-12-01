@@ -4,7 +4,7 @@ import type { Page, Route } from '@playwright/test';
 
 type Kind = 'box' | 'google' | 'onedrive' | 'dropbox' | 'icloud' | 'synology';
 
-interface Fake { found: Record<Kind, boolean>; workspaces: { active: string; mcp_enabled: boolean; mcp_changes: boolean; items: { id: string; name: string; mcp: boolean }[] }; opened: string[]; originals: string[]; deletedWorkspaces: string[]; connected: Record<Kind, boolean>; boxDrive: string[][]; box: { configured: boolean; connected: boolean; picked: Record<string, string>[]; built: number }; searchModels: Record<string, unknown>[]; installed: string[]; removed: string[]; reset: number; asked: string[]; answered: number; topK: number[]; saved: Record<string, string>[]; cancelled: string[]; refused: number; uploaded: string[]; built: string[][]; starting: number; threads: Record<string, FakeThread>; turns: { question: string; only: string[] | null; exclude: string[] | null; documents: number | null; stamp: string | null }[]; scoped: string[][]; mail: { accounts: Record<string, unknown>[]; connected: Record<string, unknown>[]; read: unknown[]; earlier: number; left: string[] }; watch: Record<string, unknown>[]; watchBuilt: string[]; watchFolders: { path: string; kind: string }[]; deletedDocs: string[]; ungrouped: string[] }
+interface Fake { found: Record<Kind, boolean>; workspaces: { active: string; mcp_enabled: boolean; mcp_changes: boolean; items: { id: string; name: string; mcp: boolean }[] }; opened: string[]; originals: string[]; deletedWorkspaces: string[]; connected: Record<Kind, boolean>; boxDrive: string[][]; box: { configured: boolean; connected: boolean; picked: Record<string, string>[]; built: number }; searchModels: Record<string, unknown>[]; installed: string[]; removed: string[]; reset: number; asked: string[]; answered: number; topK: number[]; saved: Record<string, string>[]; cancelled: string[]; refused: number; uploaded: string[]; built: string[][]; starting: number; threads: Record<string, FakeThread>; turns: { question: string; only: string[] | null; exclude: string[] | null; documents: number | null; stamp: string | null; period?: Record<string, unknown> }[]; scoped: string[][]; mail: { accounts: Record<string, unknown>[]; connected: Record<string, unknown>[]; read: unknown[]; earlier: number; left: string[]; thunderbird: { installed: boolean; running: boolean; opened: number; accounts: { directory: string; address: string; connected: boolean }[] }; login: boolean[] }; watch: Record<string, unknown>[]; watchBuilt: string[]; watchFolders: { path: string; kind: string }[]; deletedDocs: string[]; ungrouped: string[] }
 
 
 /** A conversation as the server keeps it. */
@@ -38,7 +38,7 @@ const BUILD_STARTED = { id: 'bx', kind: 'build', state: 'reading', done: 0, tota
 export async function fakeApi(page: Page,
   { box = true, boxDrive = true, googleDrive = true, oneDrive = true, dropbox = true, workspaces = true, empty = false, slow = 0, samples = true, jobs = [] as FakeJob[], key = '', reading = [] as Record<string, unknown>[],
     progress = null as Record<string, unknown> | null, elapsed = null as number | null, starting = 0,
-    problems = null as string[] | null, mailWorkspace = false, mailRefused = '', mailDoc = false, gone = false, pageCount = 2, versions = false, installFails = 0 } = {}): Promise<Fake> {
+    problems = null as string[] | null, mailWorkspace = false, mailDoc = false, gone = false, pageCount = 2, versions = false, installFails = 0 } = {}): Promise<Fake> {
   const fake: Fake = {
     searchModels: [
       { name: 'general', model: 'harrier-oss-v1-0.6b', size: 639448320, installed: false, chosen: true,
@@ -49,7 +49,7 @@ export async function fakeApi(page: Page,
     found: { box: boxDrive, google: googleDrive, onedrive: oneDrive, dropbox: dropbox, icloud: false, synology: false }, opened: [], originals: [], deletedWorkspaces: [],
     connected: { box: false, google: false, onedrive: false, dropbox: false, icloud: false, synology: false }, boxDrive: [], box: { configured: box, connected: box, picked: [], built: 0 },
     installed: [], removed: [], reset: 0, asked: [], answered: 0, topK: [], saved: [], cancelled: [], refused: 0,
-    uploaded: [], built: [], starting, threads: {}, turns: [], scoped: [], mail: { accounts: [], connected: [], read: [], earlier: 0, left: [] }, watch: [], watchBuilt: [], watchFolders: [], deletedDocs: [], ungrouped: [] };
+    uploaded: [], built: [], starting, threads: {}, turns: [], scoped: [], mail: { accounts: [], connected: [], read: [], earlier: 0, left: [], thunderbird: { installed: false, running: true, opened: 0, accounts: [] }, login: [] }, watch: [], watchBuilt: [], watchFolders: [], deletedDocs: [], ungrouped: [] };
   // Subscription accounts: installed on the acknowledgement; a sign-in shows as running for one
   // look, then the account is there. As on a real server, the program runs -- and lists its
   // models -- only once subscription is the saved provider.
@@ -158,26 +158,31 @@ export async function fakeApi(page: Page,
       Object.assign(kept, { mode, at, next_build: mode === 'daily' ? `2026-05-05T${at}:00` : null });
       return json(route, kept);
     }
-    // A Google sign-in: the browser finishes it, and the account is on the server at the next ask.
-    if (path === '/v1/mail/microsoft/connect' && method === 'POST') {
-      fake.mail.accounts.push({ id: 'o1', kind: 'outlook', host: 'graph.microsoft.com', port: 443, address: 'lee@invented.test',
-        workspace: 'm2', state: 'counted', count: { messages: 870, attachments: 64, attachment_bytes: null, oldest: '2023-06-01' },
-        read_since: null, last_checked: null, error: null });
-      return json(route, { url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?invented' });
+    // Thunderbird: installed when asked, opened to add an account, which then lists to connect.
+    const bird = fake.mail.thunderbird;
+    const birdState = () => ({ installed: bird.installed, installing: false, error: null, running: bird.running });
+    const login = fake.mail.login;
+    if (path === '/v1/login-item' && method === 'GET') return json(route, { enabled: login.at(-1) ?? false, supported: true });
+    if (path === '/v1/login-item' && method === 'PUT') {
+      login.push(route.request().postDataJSON().enabled);
+      return json(route, { enabled: login.at(-1), supported: true });
     }
-    if (path === '/v1/mail/google/connect' && method === 'POST') {
-      fake.mail.accounts.push({ id: 'g1', kind: 'gmail', host: 'gmail.googleapis.com', port: 443, address: 'kim@invented.test',
-        workspace: 'm1', state: 'counted', count: { messages: 3200, attachments: 410, attachment_bytes: null, oldest: '2021-04-02' },
-        read_since: null, last_checked: null, error: null });
-      return json(route, { url: 'https://accounts.google.com/o/oauth2/v2/auth?invented' });
+    if (path === '/v1/mail/thunderbird/app' && method === 'GET') return json(route, birdState());
+    if (path === '/v1/mail/thunderbird/install' && method === 'POST') { bird.installed = true; return json(route, birdState()); }
+    if (path === '/v1/mail/thunderbird/open' && method === 'POST') {
+      bird.opened += 1;
+      bird.running = true;
+      bird.accounts = [{ directory: '/invented/ImapMail/imap.gmail.com', address: 'kim@invented.test', connected: false }];
+      return json(route, birdState());
     }
-    if (path === '/v1/mail/accounts' && method === 'POST') {
-      if (mailRefused) return json(route, { detail: mailRefused }, 400);
-      const body = route.request().postDataJSON();
-      fake.mail.connected.push(body);
-      fake.mail.accounts.push({ id: 'a1', kind: 'imap', host: body.host, port: body.port, address: body.address, workspace: 'm1',
-        state: 'counted', count: { messages: 1240, attachments: 96, attachment_bytes: 38_000_000, oldest: '2021-03-04' } });
-      return json(route, fake.mail.accounts[0]);
+    if (path === '/v1/mail/thunderbird' && method === 'GET') return json(route, bird.accounts);
+    if (path === '/v1/mail/thunderbird' && method === 'POST') {
+      const { directory } = route.request().postDataJSON();
+      bird.accounts = bird.accounts.map((a) => (a.directory === directory ? { ...a, connected: true } : a));
+      fake.mail.accounts.push({ id: 'a1', kind: 'thunderbird', host: directory, port: 0, address: 'kim@invented.test',
+        workspace: 'm1', state: 'counted', count: { messages: 1240, attachments: 96, attachment_bytes: 38_000_000, oldest: '2021-03-04' },
+        read_since: null, last_checked: null, error: null });
+      return json(route, fake.mail.accounts.at(-1));
     }
     const mailRead = path.match(/^\/v1\/mail\/accounts\/([^/]+)\/(read|earlier)$/);
     if (mailRead) {
@@ -192,6 +197,7 @@ export async function fakeApi(page: Page,
     if (mailAccount && method === 'DELETE') {
       fake.mail.left.push(`${mailAccount[1]}:${url.searchParams.get('workspace')}`);
       fake.mail.accounts = [];
+      bird.accounts = bird.accounts.map((a) => ({ ...a, connected: false }));
       return json(route, []);
     }
     if (path === '/v1/documents/msg/graph') {
@@ -324,8 +330,9 @@ export async function fakeApi(page: Page,
       if (!thread[2] && method === 'GET') return json(route, kept);
       if (!thread[2] && method === 'PATCH') { Object.assign(kept, route.request().postDataJSON()); return json(route, kept); }
       if (!thread[2] && method === 'DELETE') { delete fake.threads[kept.id]; return json(route, { deleted: kept.id }); }
-      const { question, documents, stamp, exclude } = route.request().postDataJSON();
-      fake.turns.push({ question, only: kept.scope, exclude: exclude ?? null, documents: documents ?? null, stamp: stamp ?? null });
+      const { question, documents, stamp, exclude, since, until, read_period } = route.request().postDataJSON();
+      fake.turns.push({ question, only: kept.scope, exclude: exclude ?? null, documents: documents ?? null, stamp: stamp ?? null,
+        period: { since, until, read_period } });
       fake.asked.push(question);
       fake.topK.push(documents);
       if (slow) await new Promise((r) => setTimeout(r, slow));

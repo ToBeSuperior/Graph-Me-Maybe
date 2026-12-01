@@ -6,8 +6,8 @@ with -- each unit's text, kind and place, the stored crop of each, the page's si
 question -- so a page that did not change is not asked again, and one that did is.
 
 A reading names units by id, and ids follow the whole file's content, so a reading is kept
-with the ids it was given in the order the key lists them, and handed back in the ids that
-stand in those places now. `READING_RULE` is part of every key: bump it whenever a prompt or
+with each id written as its place in the order the key lists them, and handed back in the ids
+that stand in those places now. `READING_RULE` is part of every key: bump it whenever a prompt or
 a rule changes what a page is answered, and every page is asked again.
 """
 from __future__ import annotations
@@ -74,6 +74,11 @@ class PageReading:
         return _renamed(self.answer, dict(zip(self.names, names, strict=True)))
 
 
+def _place(i: int) -> str:
+    """The id at place `i` as kept: NUL starts it, which no id and no model answer holds."""
+    return f"\0{i}"
+
+
 def _renamed(value: Any, new: Mapping[str, str]) -> Any:
     if isinstance(value, str):
         return new.get(value, value)
@@ -99,16 +104,21 @@ class PageReadings:
         return sha256_bytes(f"{self._salt}\0{key}".encode()) if self._salt else key
 
     def get(self, key: str) -> PageReading | None:
+        """The reading kept under `key`, its ids standing as their places (`_place`)."""
         try:
             data = json.loads(
                 (self._folder / f"{self._file(key)}.json").read_text(encoding="utf-8"))
-            return PageReading(names=tuple(data["names"]), answer=data["answer"])
+            return PageReading(names=tuple(map(_place, range(data["n"]))), answer=data["answer"])
         except (OSError, ValueError, KeyError, TypeError):
-            return None  # none kept, or one that cannot be read: the page is asked
+            return None  # none kept, one kept with its ids, or one that cannot be read: asked
 
     def put(self, key: str, reading: PageReading) -> None:
-        text = json.dumps({"names": list(reading.names), "answer": reading.answer},
-                          ensure_ascii=False)
+        """Kept with each id written as its place in the key's order, not the id itself: a
+        reading's ids are most of its size, and `get` hands back places, which `said` turns
+        into the ids standing there now."""
+        places = {name: _place(i) for i, name in enumerate(reading.names)}
+        text = json.dumps({"n": len(reading.names), "answer": _renamed(reading.answer, places)},
+                          ensure_ascii=False, separators=(",", ":"))
         write_atomic(self._folder / f"{self._file(key)}.json", text, suffix=".part", sync=False)
 
     def name(self, document: str, key: str) -> None:

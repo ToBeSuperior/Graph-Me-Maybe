@@ -117,6 +117,7 @@ def build_graph(
     again: bool = False,
     in_turn: Callable[[Sequence[Path]], Iterable[Path]] | None = None,
     readings: PageReadings | None = None,
+    on_put: Callable[[str], None] | None = None,
 ) -> BuildReport:
     """Read every document, put them all in `space`, then join the mentions there.
 
@@ -129,6 +130,9 @@ def build_graph(
     `in_turn` gives the documents in the order they are to be put, for a caller reading them
     side by side: as each is read, so a short one is not held behind a long one. Without it
     they are put in the order given.
+
+    `on_put` hears each document's id once it is in the space, so its passages can be cut and
+    embedded behind the reading of the rest.
     """
     told: StepListener = on_step or (lambda step, done, total: None)
     # Reading costs a model call a page: a file already in the space is passed over, unless
@@ -163,6 +167,8 @@ def build_graph(
             failed.append((path, str(error)))
             continue
         put.add(extracted.document.id)
+        if on_put is not None:
+            on_put(extracted.document.id)
         if readings is not None:
             said = extracted.document.metadata.get("read_as")
             readings.settle(said if isinstance(said, str) else extracted.document.content_hash,

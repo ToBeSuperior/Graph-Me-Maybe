@@ -8,6 +8,8 @@ stands in for -- is this module's, read through it (`state.NAME`) by the layers.
 from __future__ import annotations
 
 import contextlib
+import heapq
+import itertools
 import json
 import logging
 import os
@@ -24,7 +26,7 @@ from typing import Any
 
 from graphme.adapters.rendering.browser_office import RenderedPage
 from graphme.adapters.sources.cloud_files import evict, online_only
-from graphme.adapters.sources.imap_mail import MailRefused
+from graphme.adapters.sources.mail_store import MailRefused
 from graphme.adapters.sources.sign_in import vault
 from graphme.adapters.storage.workspace_move import copy_graph
 from graphme.api import GraphMe
@@ -64,20 +66,77 @@ __all__ = [
     "GraphMe", "content_hash", "copy_graph", "create_graph_builder", "create_neo4j_admin",
     "create_vision", "embedded_in", "evict", "online_only", "vault", "workspace_folder_graph",
     # Imported from here by the routes and the tests.
-    "CANCELLED", "PROTECTED", "SPACE_WAIT", "UNDRAWN", "VLM_CALLS_AT_ONCE", "Busy",
-    "CorpusBuild", "Demo", "GraphStarting", "Undrawn", "kept_from",
+    "CANCELLED", "PAGES_HELD", "PROTECTED", "RENDERS_AT_ONCE", "SPACE_WAIT", "UNDRAWN",
+    "VLM_CALLS_AT_ONCE",
+    "Busy",
+    "CorpusBuild", "OrderedSlots", "Demo", "GraphStarting", "Undrawn", "kept_from",
 ]
 
 VLM_CALLS_AT_ONCE = 24
 """Model calls in flight across every document, each reading and each settling call counted
 on its own. Lower it when the endpoint's rate limit turns calls away; a call turned away is
 retried, so too high costs time rather than pages."""
-READERS = 16
-"""Documents read side by side; their model calls share VLM_CALLS_AT_ONCE besides. Each
-document asks as many pages at once as the slots hold, and the slots decide who goes: a share
-fixed when a document started left a long one, still reading after the rest had finished,
-asking four pages at a time while the other slots stood empty. What that costs is threads
-waiting for a slot, which do nothing while they wait."""
+READERS = 2 * VLM_CALLS_AT_ONCE
+"""Documents read side by side; their model calls share VLM_CALLS_AT_ONCE besides, and those
+slots are the limit, not the readers: a document between two of its steps asks nothing, and
+with readers no more than slots the slots stood empty then. Each document asks as many pages
+at once as the slots hold, and the slots decide who goes (`OrderedSlots`). What a reader
+waiting for a slot costs is a thread doing nothing; memory is bounded by PAGES_HELD."""
+PAGES_HELD = 400
+"""Rendered pages a build keeps in memory across the documents it reads, a document not drawn
+yet counted as one: each holds its page pictures until its reading ends (`_lighten`), and a
+page at reading size is under a megabyte, so this keeps them to a few hundred megabytes. A
+document bigger than this is still let in when nothing else is held."""
+RENDERS_AT_ONCE = 3
+"""Documents drawn at once. Each render has its own browser, port and folder, so they share
+nothing; one at a time made every document wait for the drawings before it to reach its first
+model call. A few, not all: each browser holds its own memory while it draws."""
+
+class OrderedSlots:
+    """VLM_CALLS_AT_ONCE slots, each freed one going to the waiting call whose document was let
+    in first, then to the call that came first. A document so finishes and is put sooner, and
+    the last one left reading has fewer calls of later documents ahead of it."""
+
+    def __init__(self, slots: int) -> None:
+        self._free = slots
+        self._turn = threading.Condition()
+        self._waiting: list[tuple[int, int]] = []
+        self._arrived = itertools.count()
+
+    def acquire(self, let_in: int) -> None:
+        with self._turn:
+            rank = (let_in, next(self._arrived))
+            heapq.heappush(self._waiting, rank)
+            # ponytail: every waiter woken on each change; a condition per waiter if they
+            # ever number in the thousands.
+            self._turn.wait_for(lambda: self._free > 0 and self._waiting[0] == rank)
+            heapq.heappop(self._waiting)
+            self._free -= 1
+            self._turn.notify_all()  # the next in line, when a slot is still free
+
+    def release(self) -> None:
+        with self._turn:
+            self._free += 1
+            self._turn.notify_all()
+
+    def lane(self, let_in: int = -1) -> _Lane:
+        """The slots as a document's calls take them (`create_vision`'s `limiter`). A call for
+        no document goes ahead of every document: someone is waiting on it, and such calls are
+        few, so the documents behind it lose little."""
+        return _Lane(self, let_in)
+
+
+@dataclass(frozen=True)
+class _Lane:
+    slots: OrderedSlots
+    let_in: int
+
+    def __enter__(self) -> None:
+        self.slots.acquire(self.let_in)
+
+    def __exit__(self, *_: object) -> None:
+        self.slots.release()
+
 
 def _stamp(path: str | Path) -> tuple[int, int] | None:
     """A file's size and modification time, or None when it is not there."""
@@ -366,7 +425,7 @@ class Demo(Exports):
         return {**item, "state": "reading"}
 
     def disconnect_mail(self, account: str, workspace: str) -> None:
-        """`account`'s password and messages forgotten, its workspace deleted (`workspace` is
+        """`account` and its messages forgotten, its workspace deleted (`workspace` is
         "delete") or kept as an ordinary one. Busy while that workspace builds: the job reads
         the store being removed. A workspace gone already is not a reason to keep the account."""
         accounts = self.mail_accounts()

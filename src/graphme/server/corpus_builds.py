@@ -2,6 +2,9 @@
 put, linked and embedded; cancelled; and documents taken out again."""
 from __future__ import annotations
 
+import contextlib
+import logging
+import queue
 import shutil
 import sys
 import threading
@@ -10,6 +13,7 @@ import traceback
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import Future
 from pathlib import Path
 
 from graphme.adapters.rendering.hwp_print import HWP_SUFFIXES, as_original
@@ -38,6 +42,8 @@ from graphme.server.jobs import (
     time_left,
 )
 from graphme.server.previews import Previews
+
+_log = logging.getLogger(__name__)
 
 
 class _Waiting:
@@ -211,11 +217,41 @@ class CorpusBuilds(Previews):
         # A file the space holds, read from the same path and changed at the same time since, is
         # known without opening it: opening one kept online only downloads it.
         held_files: dict[str, float | None] = {}
-        if put:
+        # A document let in while the space still opens is drawn meanwhile, and held before its
+        # first model call (`Session.held`) until the space is asked.
+        opened = threading.Event()
+        """Set once the space is asked what it holds: from then on, a document is asked as it
+        is let in."""
+        gates: dict[str, Future[bool]] = {}
+        holding = threading.Lock()
+        """Held while a document is let in, and while `opened` is set: none held is missed."""
+
+        def settle() -> None:
+            if put:
+                with contextlib.suppress(Exception):  # known by content instead
+                    held_files.update(self.space().source_stamps())
+            with holding:
+                opened.set()
             try:
-                held_files = self.space().source_stamps()
-            except Exception:  # noqa: BLE001 -- known by content instead
-                held_files = {}
+                if gates and not stop.is_set():
+                    by_stamp = [doc for doc in gates if unchanged(doc)]
+                    for doc in by_stamp + self.already_in(
+                            [doc for doc in gates if doc not in by_stamp]):
+                        with tally:  # the walk counts known files too
+                            build.known += 1
+                        if doc in carried:
+                            build.carried -= 1
+                        admitted.remove(doc)  # never waited for: not read
+                        self.putting.discard(doc)
+                        gates.pop(doc).set_result(False)
+                        if path := self.catalog.get(doc):
+                            relocated(self.space(), {path: self.content_hash(doc)})
+                        give_back([doc])
+            except Exception:  # noqa: BLE001 -- the rest are read, as when it cannot be asked
+                traceback.print_exc(file=sys.stderr)
+            finally:
+                for gate in gates.values():
+                    gate.set_result(True)
 
         def unchanged(doc: str) -> bool:
             path = self.catalog.get(doc)
@@ -250,6 +286,8 @@ class CorpusBuilds(Previews):
             finally:
                 walked.set()
 
+        if not put or self.graph.opened_space is not None:
+            settle()  # open already: asked before any is let in, nothing held
         if walk is None:
             walked.set()
         else:
@@ -283,7 +321,12 @@ class CorpusBuilds(Previews):
                     if not waiting:  # the walk has not found the next one yet
                         walked.wait(0.2)
                         continue
-                    if sum(self.sessions[d].state not in FINISHED for d in admitted) >= window:
+                    reading = [self.sessions[d] for d in admitted
+                               if self.sessions[d].state not in FINISHED]
+                    # Pages held in memory bound it too, a document not drawn yet one page;
+                    # with nothing held, one bigger than that is still let in.
+                    if len(reading) >= window or (reading and sum(
+                            max(1, len(s.pages)) for s in reading) >= state.PAGES_HELD):
                         time.sleep(0.2)
                         continue
                     doc = waiting.take()
@@ -310,7 +353,7 @@ class CorpusBuilds(Previews):
                     copies = 0
                     # A file whose content the space already holds is not read again: reading
                     # costs a model call a page. A reading alone never asks the space.
-                    if put and self.already_in([doc]):
+                    if put and opened.is_set() and self.already_in([doc]):
                         with tally:  # the walk counts known files too
                             build.known += 1
                         if doc in carried:
@@ -323,7 +366,9 @@ class CorpusBuilds(Previews):
                     # document of its own, kept the way an upload is; one level, not what it
                     # carries in turn.
                     if doc in given and path:
-                        found = [self.add(each.name, each.content)
+                        # Dated as what carries it: a mail's attachment as the mail was sent.
+                        dated = Path(path).stat().st_mtime
+                        found = [self.add(each.name, each.content, dated)
                                  for each in state.embedded_in(Path(path)) if each.content]
                         fresh = [c for c in dict.fromkeys(found) if c not in given
                                  and c not in carried and c not in admitted]
@@ -335,9 +380,13 @@ class CorpusBuilds(Previews):
                             build.total += len(fresh)
                     if put:
                         self.putting.add(doc)
-                    self.start(doc, stop)  # read side by side, under the shared slots
-                    # Counted as let in once its reading exists: the build looks it up.
-                    admitted.append(doc)
+                    with holding:
+                        if opened.is_set():
+                            self.start(doc, stop)  # read side by side, under the shared slots
+                        else:
+                            self.start(doc, stop, gates.setdefault(doc, Future()))
+                        # Counted as let in once its reading exists: the build looks it up.
+                        admitted.append(doc)
             except Exception:  # noqa: BLE001 -- the documents let in are still read and put
                 traceback.print_exc(file=sys.stderr)
             finally:
@@ -440,19 +489,51 @@ class CorpusBuilds(Previews):
             return BuildReport(processed=len(admitted) - len(failed), failed=tuple(failed),
                                links=0, pages_read=pages[0], pages_reused=pages[1])
 
+        # Each document's passages are cut and embedded as it is put, behind the reading of the
+        # rest, by one worker: the embedding server is one. What spans the corpus -- rating,
+        # likeness, versions -- waits for the end (`_embed`), which also embeds whatever the
+        # worker did not reach or could not embed, and says its error on the build.
+        embedding = put and embed and self.settings.embeds
+        to_embed: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        finishing = threading.Event()
+        """Set once the documents are all put: the worker finishes the one under way, and
+        leaves the rest to the end, which says how far it is."""
+        embedded_behind = [0]
+
+        def embed_behind() -> None:
+            for document_id in iter(to_embed.get, None):
+                if finishing.is_set():
+                    continue
+                try:
+                    embedded_behind[0] += self.rag().embed_passages([document_id])
+                except Exception:  # noqa: BLE001 -- the end embeds it again, and says why not
+                    _log.exception("%s: not embedded behind the build -- left for its end",
+                                   document_id)
+                    finishing.set()
+
+        behind = threading.Thread(target=embed_behind, daemon=True)
+        if embedding:
+            behind.start()
         self.putting = set()
         threading.Thread(target=feed, daemon=True).start()
+        if not opened.is_set():
+            settle()  # the documents let in meanwhile drawn while it opens
         try:
             # The documents arrive as they are let in and read (`in_turn`), not as a list.
             report = build_graph(
                 [], process=process, space=self.space(), on_step=step, in_turn=in_turn,
                 readings=page_readings(self.settings),
+                on_put=to_embed.put if embedding else None,
             ) if put else read_only()
         except Exception:  # noqa: BLE001 -- the build's state says what happened
             traceback.print_exc(file=sys.stderr)
             build.state, build.error = "error", f"the graph could not be built {IN_LOG}"
             return
         finally:
+            finishing.set()
+            to_embed.put(None)
+            if embedding:
+                behind.join()
             self.putting = set()
             fed.wait()
             # Whatever was read and not given back yet -- one passed over, one that failed.
@@ -475,8 +556,14 @@ class CorpusBuilds(Previews):
         build.links, build.documents = report.links, report.processed
         build.pages_read, build.pages_reused = report.pages_read, report.pages_reused
         # What the question panel searches: the passages of every document just put in.
-        if put and embed and self.settings.embeds and not self._embed(build):
-            return
+        if embedding:
+            settling = time.monotonic()
+            settled = self._embed(build)
+            _log.info("the build's last embedding and settling took %.1f s",
+                      time.monotonic() - settling)
+            if not settled:
+                return
+            build.embedded += embedded_behind[0]
         build.state = "cancelled" if stop.is_set() else "done"
 
     def _embed(self, build: CorpusBuild) -> bool:

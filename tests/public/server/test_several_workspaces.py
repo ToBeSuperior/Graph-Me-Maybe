@@ -30,6 +30,8 @@ class _Rag:
     """A workspace's search: the same document ids in every workspace (ids are content-derived),
     each passage's words naming the workspace it is in. One never embedded has no vector
     index, and is refused whether or not it is asked by words alone, as `GraphRag` is."""
+    def question_period(self, question: str, history: Any = ()) -> Any:
+        return None  # the split names no period
 
     def __init__(self, workspace: str, *, embedded: bool = True) -> None:
         self.workspace, self.embedded = workspace, embedded

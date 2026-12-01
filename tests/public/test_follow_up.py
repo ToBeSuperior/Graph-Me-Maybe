@@ -25,7 +25,11 @@ _PASSAGE = {
 
 
 @pytest.fixture(autouse=True)
-def _no_split_kept() -> Iterator[None]:
+def _no_split_kept(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    from datetime import date
+
+    from graphme.adapters.storage import graph_rag
+    monkeypatch.setattr(graph_rag, "today", lambda: date(2026, 12, 1))  # the split says the day
     SPLITS._kept.clear()
     yield
     SPLITS._kept.clear()
@@ -102,7 +106,7 @@ def test_no_history_asks_as_today() -> None:
     assert retriever.searched == ["What is the invented hold time?"]
 
 
-TODAY = "dea9cf08615163da6ace4a9cac0596bfbe6d6cfa1851d23b484b3617b74ee020"
+TODAY = "5f013ea4ef4828d2b4910187b1b0068f5688947924c06e80698a0c84b643f53d"
 
 
 def test_the_answer_reads_the_earlier_turns() -> None:

@@ -13,10 +13,13 @@ Every write goes to a temp file beside its target and replaces it: a crash leave
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
+from datetime import date
 from email.header import Header
 from email.parser import BytesHeaderParser
 from email.policy import default
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from graphme.adapters.extractors.mail import FOLDER_HEADER, message_key, without_folder_stamp
@@ -28,6 +31,29 @@ _RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1,
                        *(f"LPT{n}" for n in range(1, 10))})
 
 
+class MailRefused(Exception):
+    """The mailbox said no, or is no longer there; the message says why."""
+
+
+class MailUnreachable(MailRefused):
+    """The mailbox could not be reached. It is a MailRefused so a caller that only reports
+    "no" still catches it."""
+
+
+@dataclass(frozen=True)
+class MailCount:
+    messages: int
+    attachments: int
+    attachment_bytes: int | None
+    oldest: date | None
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    added: list[Path]
+    removed: list[Path]
+
+
 @dataclass
 class FolderState:
     uidvalidity: int = 0
@@ -36,6 +62,15 @@ class FolderState:
 
 def _write(path: Path, data: bytes) -> None:
     write_atomic(path, data)
+
+
+def _sent(raw: bytes) -> float | None:
+    """When the message says it was sent (its Date); None when it says not, or not readably."""
+    try:
+        return parsedate_to_datetime(
+            str(BytesHeaderParser(policy=default).parsebytes(raw)["Date"])).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _named(raw: bytes, key: str) -> str:
@@ -84,6 +119,9 @@ class MailStore:
         if not path.exists():
             stamp = Header(folder, "utf-8", maxlinelen=10_000).encode()
             _write(path, f"{FOLDER_HEADER}: {stamp}\r\n".encode() + raw)
+            # Dated as sent, not as kept: a document's date is its file's (`modified_at`).
+            if (sent := _sent(raw)) is not None:
+                os.utime(path, (sent, sent))
         return path
 
     def forget(self, folder: str, uid: int) -> Path | None:

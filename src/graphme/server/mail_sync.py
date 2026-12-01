@@ -58,7 +58,7 @@ class MailSync:
         self._passing = threading.Lock()
 
     def run(self, stop: threading.Event) -> None:
-        self._stop = stop  # a long IMAP sync is interrupted by it too
+        self._stop = stop  # a long sync is interrupted by it too
         while not stop.is_set():  # a pass at once: mail that came while the app was closed
             self.tick()
             self._sleep(stop, self._every)

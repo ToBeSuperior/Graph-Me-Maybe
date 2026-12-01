@@ -5,6 +5,36 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-01
+
+### Added
+
+- Mail is connected through Thunderbird, the free mail app by Mozilla: Manage › Mail installs it
+  when it is not there (Mozilla's installer, checked to be signed by Mozilla) and opens it to add
+  a Gmail, Outlook, Naver or any other account; the account then shows on the page to connect.
+  No password is kept in Graph-Me-Maybe.
+- A Thunderbird account reads new mail by itself. When the app starts, a closed Thunderbird is
+  started in the background; the Mail page says when it is closed, and offers once to start
+  Graph-Me-Maybe when the computer starts.
+- A question can be kept to a period: choose it beside the box (the last week, month, three
+  months or year, or two days), or name it in the question ("last month", "지난달", "the third
+  quarter of 2025"). The turn says which days it kept to, with a way to search every date.
+- In a mail workspace, a reply is linked to the message it answers: searching one brings the
+  others of its conversation, and the map draws the link. The document list shows a
+  conversation under its first message and an attachment under its mail.
+
+### Changed
+
+- Gmail and Outlook are no longer connected by signing in from the app, nor any mailbox by
+  server and app password. An account connected that way says to connect it again through
+  Thunderbird.
+- A message is dated when it was sent, and an attachment as its mail, instead of when they were
+  read in.
+- A table with few pictures in it is read from its words, with no description written for it:
+  builds make fewer model calls. A heading spanning several columns is said once, and a row
+  label spanning several rows names each of them.
+- Page breaks are read as often as each page is, and builds hold less in memory.
+
 ## [0.2.8] - 2026-11-30
 
 ### Added

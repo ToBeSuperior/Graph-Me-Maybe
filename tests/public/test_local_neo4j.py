@@ -502,3 +502,33 @@ def test_no_port_of_its_own_after_every_try_is_an_error_and_no_password_is_sent(
             answers=lambda port: True, secure=lambda port, secret: sent.append(port))
 
     assert sent == [] and local_neo4j._started == []
+
+
+def test_a_port_taken_while_the_first_password_is_set_is_given_up_for_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start runs without a password, sets one, stops and starts again asking for
+    it. Stopping takes seconds, and the port it held can be taken meanwhile: the start asking
+    for the password then cannot bind it. It is started on the next free port instead."""
+    monkeypatch.setattr(local_neo4j, "_started", [])
+    monkeypatch.setattr(local_neo4j, "stop", lambda child, **k: None)
+    home = Neo4jHome(tmp_path)
+    began: list[tuple[int, bool]] = []
+
+    class _Dead(_Child):
+        def poll(self) -> int:  # type: ignore[override]
+            return 1
+
+    def starting(home: Neo4jHome, data: Path, port: int, memory: Any, *,
+                 auth: bool = False) -> _Child:
+        began.append((port, auth))
+        return _Dead() if (port, auth) == (7687, True) else _Child()
+
+    uri = local_neo4j.ensure_local_neo4j(
+        tmp_path, ("1g", "512m"), installing=lambda root: home, is_ours=lambda d, p: True,
+        starting=starting, free=lambda p: True,  # type: ignore[arg-type]
+        answers=lambda p: (7687, True) not in began or p != 7687,
+        secure=lambda port, password: None)
+
+    assert began[0] == (7687, False) and began[-1][1] is True
+    assert uri == f"bolt://127.0.0.1:{began[-1][0]}" and began[-1][0] != 7687

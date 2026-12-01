@@ -109,3 +109,40 @@ def test_a_forged_header_does_not_change_a_digest_key(tmp_path: Path) -> None:
     assert store.put(b"x-gmm-folder: Forged\r\n" + raw, folder="B", uid=2) is None
     assert MailExtractor().extract(first).document.metadata["mail_message_id"] == \
         message_key(raw)
+
+
+def test_a_message_kept_is_dated_by_when_it_was_sent(tmp_path: Path) -> None:
+    import os
+    from datetime import datetime
+    from email.utils import format_datetime
+
+    from graphme.application.embedded_documents import unpack_embedded
+
+    sent = datetime.fromisoformat("2022-03-04T09:30:00+09:00")
+    message = EmailMessage()
+    message["From"] = "lee@invented.test"
+    message["Subject"] = "Invented quote"
+    message["Message-ID"] = "<dated@invented.test>"
+    message["Date"] = format_datetime(sent)
+    message.set_content("Quote attached.")
+    import pymupdf
+
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((72, 72), "Invented quote: 1,200")
+    message.add_attachment(pdf.tobytes(), maintype="application", subtype="pdf",
+                           filename="quote.pdf")
+
+    path = MailStore(tmp_path).put(message.as_bytes(), folder="INBOX", uid=1)
+
+    assert path is not None and os.stat(path).st_mtime == sent.timestamp()
+    carried = unpack_embedded([path], tmp_path / "carried")[1:]
+    assert [os.stat(p).st_mtime for p in carried] == [sent.timestamp()]
+
+
+def test_a_message_with_no_date_is_dated_when_kept(tmp_path: Path) -> None:
+    import time
+
+    before = time.time() - 1
+    path = MailStore(tmp_path).put(b"Subject: undated\r\n\r\nNo date.\r\n", folder="INBOX", uid=1)
+
+    assert path is not None and path.stat().st_mtime >= before

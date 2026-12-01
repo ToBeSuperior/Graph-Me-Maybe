@@ -485,20 +485,30 @@ def ensure_local_neo4j(
                         if p not in tried and free(p))
             tried.add(port)
             _log.warning("starting the graph DB (Neo4j) on 127.0.0.1:%s", port)
-            child = _up(home, port, memory, starting, answers, sleep)
+            try:
+                child = _up(home, port, memory, starting, answers, sleep)
+            except RuntimeError:
+                # Started again asking for its new password, the port the first start held
+                # can be taken while it stopped: the next free one is tried.
+                if password(home.graph_root) is None or len(tried) == PORT_TRIES:
+                    raise
+                continue
             # Another home starting at the same moment can bind the port found free first:
             # ours then cannot, and theirs answers on it. What answers must be this home's.
             if is_ours(home.data, port):
-                break
+                if password(home.graph_root) is not None:
+                    break
+                # The first start asks for no password: one is set, and it starts again
+                # asking for it -- on the same port, unless that start fails.
+                _given_password(home, port, secure)
+                stop(child)
+                _started.remove((home, child))
+                tried.discard(port)
+                continue
             stop(child)
             _started.remove((home, child))
             if len(tried) == PORT_TRIES:  # never hand back, or set a password on, another's
                 raise RuntimeError(f"the graph DB (Neo4j) got no port of its own: {sorted(tried)}")
-        if password(home.graph_root) is None:
-            _given_password(home, port, secure)
-            stop(child)
-            _started.remove((home, child))
-            _up(home, port, memory, starting, answers, sleep)
         return f"bolt://127.0.0.1:{port}"
 
 

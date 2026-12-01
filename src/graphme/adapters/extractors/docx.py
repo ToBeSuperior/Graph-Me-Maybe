@@ -471,17 +471,22 @@ class DocxExtractor:
 
 
 def _grid(table: Table) -> list[list[str]]:
-    """A table's text, one slot per grid column: a merged cell's words where it begins and
-    nowhere else -- across (`gridSpan`) and down (`vMerge`) -- and the columns a row leaves
-    out at its start or end (`gridBefore`, `gridAfter`) empty. Read off the XML, which holds
-    whatever a converter wrote: a merge continued from no row above is a cell like any other."""
+    """A table's text, one slot per grid column: a cell merged down (`vMerge`) in every row it
+    covers -- a row label merged down two rows named only the first, and the second row's
+    values read as nobody's -- one merged across (`gridSpan`) in its first slot alone, its
+    words not said again in one row; the columns a row leaves out at its start or end
+    (`gridBefore`, `gridAfter`) empty. Read off the XML, which holds whatever a converter
+    wrote: a merge continued from no row above is a cell like any other."""
     rows: list[list[str]] = []
     for tr in _unwrapped(table._tbl, qn("w:tr")):
         row = [""] * tr.grid_before
         for tc in _unwrapped(tr, qn("w:tc")):
-            continued = tc.vMerge == "continue" and bool(rows)
-            row += ["" if continued else _cell_text(_Cell(tc, table))]
-            row += [""] * (tc.grid_span - 1)
+            above = rows[-1][len(row)] if rows and len(row) < len(rows[-1]) else None
+            if tc.vMerge == "continue" and above is not None:
+                text = above
+            else:
+                text = _cell_text(_Cell(tc, table))
+            row += [text] + [""] * (tc.grid_span - 1)
         rows.append(row + [""] * tr.grid_after)
     return rows
 

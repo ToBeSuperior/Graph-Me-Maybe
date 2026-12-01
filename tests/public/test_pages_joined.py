@@ -306,3 +306,46 @@ def test_headings_naming_each_other_do_not_make_a_loop() -> None:
         while (u := parent.get(u)) is not None:
             assert u not in seen, f"a loop through {u}"
             seen.add(u)
+
+
+def test_the_readings_of_one_page_break_are_asked_at_once() -> None:
+    """Each reading of a break stands on its own, so they go out together: asked one after
+    the other, every break took as long as its readings added up."""
+    import threading
+    import time
+
+    class Timed(_Vision):
+        def __init__(self) -> None:
+            super().__init__()
+            self.lock = threading.Lock()
+            self.now: dict[int, int] = {}
+            self.most: dict[int, int] = {}
+
+        def join_page(self, *, request: PageJoinRequest) -> tuple[JoinPlacement, ...]:
+            page = request.page_index
+            with self.lock:
+                self.now[page] = self.now.get(page, 0) + 1
+                self.most[page] = max(self.most.get(page, 0), self.now[page])
+            time.sleep(0.2)
+            with self.lock:
+                self.now[page] -= 1
+            return super().join_page(request=request)
+
+    vision = Timed()
+    RenderedHierarchyScopeProvider(renderer=_Pages(), vision=vision, readings=2).derive(
+        extracted=_report(), source_path="r.pdf")
+
+    assert vision.most and all(most >= 2 for most in vision.most.values())
+
+
+def test_a_page_break_is_read_as_many_times_as_a_page() -> None:
+    """One setting says how many readings a judgment gets: a page break read twice while its
+    pages are read once cost the most calls of a build and bought only the vote."""
+    from collections import Counter
+
+    for readings in (1, 2):
+        vision = _Vision()
+        RenderedHierarchyScopeProvider(renderer=_Pages(), vision=vision, readings=readings).derive(
+            extracted=_report(), source_path="r.pdf")
+        asked = Counter(r.page_index for r in vision.joins)
+        assert asked and set(asked.values()) == {readings}, (readings, asked)

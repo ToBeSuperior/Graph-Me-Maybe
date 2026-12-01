@@ -1,16 +1,16 @@
 """The mail accounts connected, each read into a workspace of its own.
 
-`<home>/mail_accounts.json` keeps what is not secret (server, address, workspace, how far the
-account has been read); the password goes to the credential store only (`sign_in.vault`), and
-nothing here answers or logs it. Each account's messages are kept under its workspace's graph
-folder (`MailStore`), so deleting the workspace deletes them.
+Mail is read from the Thunderbird on this machine, which signed in already: no secret is kept.
+`<home>/mail_accounts.json` keeps the account's folder, address, workspace and how far it has
+been read. Each account's messages are kept under its workspace's graph folder (`MailStore`), so
+deleting the workspace deletes them.
 """
 from __future__ import annotations
 
-import imaplib
 import json
 import shutil
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict
@@ -18,15 +18,9 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
-
-from graphme.adapters.sources.gmail_mail import GmailMailbox
-from graphme.adapters.sources.google_sign_in import GoogleSignIn
-from graphme.adapters.sources.imap_mail import ImapMailbox, MailCount, MailRefused, SyncResult
-from graphme.adapters.sources.mail_store import MailStore
-from graphme.adapters.sources.microsoft_sign_in import MicrosoftSignIn
-from graphme.adapters.sources.outlook_mail import OutlookMailbox
+from graphme.adapters.sources.mail_store import MailCount, MailRefused, MailStore, SyncResult
 from graphme.adapters.sources.sign_in import Vault, vault
+from graphme.adapters.sources.thunderbird_mail import ThunderbirdMailbox, thunderbird_accounts
 from graphme.files import write_atomic
 from graphme.server.workspaces import Workspaces
 
@@ -35,6 +29,13 @@ ASK_ABOVE_ATTACHMENTS = 100
 """A mailbox holding more messages, or more attachments, than these is asked about before
 anything is read -- all of it, or only the last months -- since reading it takes long and each
 attachment is read by the model. A smaller one is read whole as soon as it is connected."""
+
+
+THUNDERBIRD_QUIET_SECONDS = 60.0
+"""How long Thunderbird has written nothing to an account's folders before it is counted: an
+account just added keeps downloading its mailbox, and one counted then is counted short."""
+THUNDERBIRD_LOOK_SECONDS = 10.0
+"""How often a downloading account is looked at again."""
 
 
 def asks_first(count: dict[str, Any]) -> bool:
@@ -46,19 +47,13 @@ def asks_first(count: dict[str, Any]) -> bool:
 class MailAccounts:
     def __init__(
         self, home: Path, workspaces: Workspaces,
-        vault_for: Callable[[Path, str], Vault] = vault, *,
-        connect: Callable[..., imaplib.IMAP4] = imaplib.IMAP4_SSL,
-        google: GoogleSignIn | None = None, microsoft: MicrosoftSignIn | None = None,
-        http: httpx.Client | None = None,
+        vault_for: Callable[[Path, str], Vault] = vault, *, thunderbird: Path | None = None,
     ) -> None:
         self._home = home
         self._file = home / "mail_accounts.json"
         self._workspaces = workspaces
         self._vault_for = vault_for
-        self._connect = connect
-        self._google = google
-        self._microsoft = microsoft
-        self._http = http or httpx.Client()
+        self._thunderbird = thunderbird
         self._lock = threading.Lock()
 
     def listed(self) -> list[dict[str, Any]]:
@@ -71,38 +66,34 @@ class MailAccounts:
             raise LookupError(f"no such mail account: {account}")
         return found
 
-    def add(self, host: str, port: int, address: str, password: str) -> dict[str, Any]:
-        """Log in and keep the account in a workspace of its own, to be counted (`count`).
-        ValueError: the server's words when it refuses, or a workspace is called `address`
-        already. Nothing is kept then."""
-        host, address = host.strip(), address.strip()
-        if not (host and address and password):
-            raise ValueError("a mail account needs a server, an address and a password")
-        try:
-            ImapMailbox(host, port, address, password, connect=self._connect).check()
-        except MailRefused as error:
-            raise ValueError(str(error)) from None
-        return self._keep({"kind": "imap", "host": host, "port": port, "address": address},
-                          password)
+    def thunderbird(self) -> list[dict[str, Any]]:
+        """The accounts the Thunderbird on this machine keeps mail for, each saying whether it
+        is connected."""
+        held = {a["host"] for a in self.listed() if a.get("kind") == "thunderbird"}
+        return [{"directory": str(found.directory), "address": found.address,
+                 "connected": str(found.directory) in held}
+                for found in thunderbird_accounts(self._thunderbird)]
 
-    def add_gmail(self, refresh: str) -> dict[str, Any]:
-        """A Gmail account signed in to (its refresh token), kept in a workspace of its own to
-        be counted, as `add` keeps an IMAP one."""
-        try:
-            address = self._gmail(refresh).address()
-        except MailRefused as error:
-            raise ValueError(str(error)) from None
-        return self._keep({"kind": "gmail", "host": "gmail.googleapis.com", "port": 443,
-                           "address": address}, refresh)
+    def add_thunderbird(self, directory: str) -> dict[str, Any]:
+        """One of `thunderbird()`'s accounts kept in a workspace of its own, to be counted:
+        Thunderbird signed in already, so no secret is kept. ValueError for a folder that is
+        not one of them, or is connected already."""
+        found = next((a for a in self.thunderbird() if a["directory"] == directory), None)
+        if found is None:
+            raise ValueError("Thunderbird keeps no mail account in that folder")
+        if found["connected"]:
+            raise ValueError(f"{found['address']} from Thunderbird is connected already")
+        # New mail read as Thunderbird receives it: the account has nothing to sign in again.
+        return self._keep({"kind": "thunderbird", "host": directory, "port": 0,
+                           "address": found["address"], "mode": "on_change"})
 
-    def _keep(self, where: dict[str, Any], secret: str) -> dict[str, Any]:
+    def _keep(self, where: dict[str, Any]) -> dict[str, Any]:
         account = uuid.uuid4().hex[:12]
         workspace = self._workspaces.create(where["address"], kind="mail",
                                             account=account)["id"]
-        self._vault(account).put(secret)
         item = {"id": account, **where, "workspace": workspace, "state": "counting",
                 "counting": 0, "count": None, "read_since": None, "last_checked": _now(),
-                "error": None, "mode": "manual", "at": None}
+                "error": None, "mode": "manual", "at": None, **where}
         with self._lock:
             self._write([*self._read(), item])
         return item
@@ -112,53 +103,19 @@ class MailAccounts:
         `counting` as it goes; then the account is `counted`. A failure is kept in `error`,
         the account left uncounted: the agent never reads one that was not counted."""
         item = self.get(account)
-        secret = self._vault(account).get()
         try:
-            if secret is None:
-                raise MailRefused("the password is no longer kept -- connect the account again")
-            counted = self._mailbox(item, secret).count(
+            mailbox = _mailbox(item)
+            while mailbox.quiet_for(time.time()) < THUNDERBIRD_QUIET_SECONDS:
+                self._change(account, state="waiting")  # Thunderbird is downloading it
+                time.sleep(THUNDERBIRD_LOOK_SECONDS)
+            self._change(account, state="counting")
+            counted = mailbox.count(
                 seen=lambda so_far: self._change(account, counting=so_far))
         except Exception as error:
             self._change(account, state="error", error=str(error) or type(error).__name__)
             raise
         self._change(account, state="counted", count=_counted(counted), counting=None)
         return self.get(account)
-
-    def add_outlook(self, refresh: str) -> dict[str, Any]:
-        """An Outlook account (personal or work) signed in to and kept as `add_gmail`
-        keeps a Gmail one. Microsoft hands back a new refresh token with each refresh: the
-        latest is the one kept."""
-        latest = [refresh]
-        mailbox = self._outlook(lambda: latest[0], lambda fresh: latest.__setitem__(0, fresh))
-        try:
-            address = mailbox.address()
-        except MailRefused as error:
-            raise ValueError(str(error)) from None
-        return self._keep({"kind": "outlook", "host": "graph.microsoft.com", "port": 443,
-                           "address": address}, latest[0])
-
-    def _gmail(self, refresh: str) -> GmailMailbox:
-        if self._google is None:
-            raise LookupError("Gmail sign-in is not set up in this build")
-        google = self._google
-        return GmailMailbox(self._http, lambda: google.access_token(refresh))
-
-    def _outlook(self, refresh: Callable[[], str],
-                 keep: Callable[[str], None]) -> OutlookMailbox:
-        if self._microsoft is None:
-            raise LookupError("Outlook sign-in is not set up in this build")
-        microsoft = self._microsoft
-        return OutlookMailbox(self._http, lambda: microsoft.access_token(refresh(), keep=keep))
-
-    def _mailbox(self, item: dict[str, Any],
-                 secret: str) -> ImapMailbox | GmailMailbox | OutlookMailbox:
-        if item.get("kind") == "gmail":
-            return self._gmail(secret)
-        if item.get("kind") == "outlook":
-            kept = self._vault(item["id"])
-            return self._outlook(lambda: kept.get() or secret, kept.put)
-        return ImapMailbox(item["host"], item["port"], item["address"], secret,
-                           connect=self._connect)
 
     def start_reading(self, account: str, since: date | None) -> None:
         """Mail older than `since` is left out (None: none is); `sync` reads by this."""
@@ -170,13 +127,9 @@ class MailAccounts:
         `read_since`. The one way mail is fetched: the first reading and the agent's checks
         both come here. A failure is kept in the account's `error` and raised again."""
         item = self.get(account)
-        password = self._vault(account).get()
         try:
-            if password is None:
-                raise MailRefused("the password is no longer kept -- connect the account again")
             since = date.fromisoformat(item["read_since"]) if item["read_since"] else None
-            result = self._mailbox(item, password).sync(self.store(account), since=since,
-                                                         stop=stop)
+            result = _mailbox(item).sync(self.store(account), since=since, stop=stop)
         except Exception as error:  # noqa: BLE001 -- any failure is kept, or "reading" stays
             self._change(account, state="error", error=str(error), last_checked=_now())
             raise
@@ -213,21 +166,17 @@ class MailAccounts:
         return graph / "mail" / "messages"
 
     def forget(self, account: str, *, keep_messages: bool = False) -> None:
-        """The password and the messages kept are gone; the workspace is the caller's to keep
+        """The account and the messages kept are gone; the workspace is the caller's to keep
         or delete. A workspace kept keeps its messages too (`keep_messages`): its graph opens
         each message from its file."""
         item = self.get(account)
-        secret = self._vault(account).get()
-        if item.get("kind") == "gmail" and self._google is not None and secret:
-            self._google.revoke(secret)  # the sign-in ends at Google too
-        self._vault(account).clear()
+        if item.get("kind") != "thunderbird":  # connected before Thunderbird: its password too
+            self._vault_for(self._home / ".graphme" / "mail" / account,
+                            f"mail-{account}").clear()
         if not keep_messages:
             shutil.rmtree(self.messages(account).parent, ignore_errors=True)
         with self._lock:
             self._write([a for a in self._read() if a["id"] != item["id"]])
-
-    def _vault(self, account: str) -> Vault:
-        return self._vault_for(self._home / ".graphme" / "mail" / account, f"mail-{account}")
 
     def _change(self, account: str, **fields: Any) -> None:
         with self._lock:
@@ -246,6 +195,13 @@ class MailAccounts:
 
     def _write(self, items: list[dict[str, Any]]) -> None:
         write_atomic(self._file, json.dumps({"accounts": items}, ensure_ascii=False, indent=1))
+
+
+def _mailbox(item: dict[str, Any]) -> ThunderbirdMailbox:
+    if item.get("kind") != "thunderbird":
+        raise MailRefused(f"{item['address']} was connected a way the app no longer reads "
+                          "-- connect it again through Thunderbird")
+    return ThunderbirdMailbox(Path(item["host"]))
 
 
 def _counted(count: MailCount) -> dict[str, Any]:

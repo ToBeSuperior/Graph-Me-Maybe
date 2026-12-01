@@ -2,7 +2,7 @@
 // brought that are not in it (still being read, or failed). Each says where it stands and when
 // its file was last changed, like a folder listing.
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronRight, ExternalLink, FileSearch, RotateCw, Search, TimerReset, X } from 'lucide-react';
+import { AlertTriangle, ChevronRight, CornerDownRight, ExternalLink, FileSearch, RotateCw, Search, TimerReset, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -17,6 +17,7 @@ import { watching } from '../../lib/watch';
 import { FolderDrop } from '../upload/FolderDrop';
 import { UngroupVersion } from './UngroupVersion';
 import { PageHeader } from './ManageLayout';
+import { mailTree } from '../../lib/mailTree';
 
 /** How many documents rows stand for: a family's row stands for each of its files. */
 const documentsIn = (rows: LibraryItem[]) => rows.reduce((n, i) => n + 1 + (i.versions?.length ?? 0), 0);
@@ -114,11 +115,13 @@ export function LibraryPage() {
                   <span>{t('colName')}</span><span>{t('colState')}</span><span>{t('colModified')}</span><span />
                 </div>
                 <ul className="divide-y divide-line">
-                  {g.rows.map((item) => {
+                  {mailTree(g.rows).map(({ item, depth }) => {
                     const state = stateOf(item);
                     return (
                       <li key={item.document_id ?? item.file_id} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 41px' }} className="group grid grid-cols-[minmax(0,1fr)_100px_120px_40px] items-center gap-2 px-3 py-2 hover:bg-hover max-sm:grid-cols-[minmax(0,1fr)_auto]">
-                        <Link to={docLink(item)} className="flex min-w-0 items-center gap-2">
+                        <Link to={docLink(item)} className="flex min-w-0 items-center gap-2" style={depth ? { paddingLeft: `${(depth - 1) * 1.25}rem` } : undefined}>
+                          {/* a reply under its conversation's first message, an attachment under its mail */}
+                          {depth > 0 && <CornerDownRight className="size-3.5 shrink-0 text-faint" aria-hidden />}
                           <FileIcon file={item.name} />
                           <span className="truncate text-sm font-medium" title={shownName(item.name)}>{stem(item.name)}</span>
                           <span className="shrink-0 font-mono text-2xs text-faint uppercase">{item.format}</span>

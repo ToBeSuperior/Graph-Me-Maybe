@@ -388,18 +388,19 @@ def bind_page_visuals(
     # words are read from the source, and a picture of them says nothing the text does not.
     visual = {item.node.id for item in placed if item.node.type in VISUAL_TYPES}
     cut = [
-        (node_id, box.rounded(), crop(box.rounded()))
+        (node_id, box.rounded())
         for node_id, box in [*boxes.items(), *scans.items()]
         # A rule drawn across the page has no height to speak of. It still sits somewhere
         # and takes part in the merge, but a box that rounds away has no picture in it.
         if (node_id in visual or node_id in scans) and _has_area(box)
     ]
-    # Cut in turn from the one page picture, encoded side by side: the encoder lets go of
-    # the interpreter, and a page of photographs otherwise waited on each crop in turn.
+    # Cut from the one page picture and encoded side by side: the encoder lets go of the
+    # interpreter, and only the crops being stored are held -- a page of photographs cut
+    # all at once held every picture before storing the first.
     with ThreadPoolExecutor(max_workers=CROP_WORKERS) as encoders:
-        stored = list(encoders.map(lambda item: put_crop(asset_store, item[2]), cut))
+        stored = list(encoders.map(lambda item: put_crop(asset_store, crop(item[1])), cut))
     crops = {node_id: (asset_hash, box)
-             for (node_id, box, _), asset_hash in zip(cut, stored, strict=True)}
+             for (node_id, box), asset_hash in zip(cut, stored, strict=True)}
 
     nodes = tuple(
         node.model_copy(

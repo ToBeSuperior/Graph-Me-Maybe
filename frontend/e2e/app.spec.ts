@@ -74,10 +74,29 @@ test('a passage count chosen in the box is what the next turn asks with', async 
   const fake = await fakeApi(page);
   await page.goto(`/?q=${encodeURIComponent('시험 압력은?')}&k=5`);
   await expect(page.getByRole('tree')).toBeVisible();
-  await page.getByRole('combobox').selectOption('10');
+  await page.getByRole('combobox', { name: '문서', exact: true }).selectOption('10');
   await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('유지 시간은?');
   await page.keyboard.press('Enter');
   await expect.poll(() => fake.topK).toEqual([5, 10]);
+});
+
+test('a period chosen beside the box is what the next turn is kept to', async ({ page }) => {
+  const fake = await fakeApi(page);
+  await page.goto(`/?q=${encodeURIComponent('시험 압력은?')}&k=5`);
+  await expect(page.getByRole('tree')).toBeVisible();
+  await page.getByRole('combobox', { name: '기간' }).selectOption({ label: '직접 지정' });
+  await page.getByLabel('시작일').fill('2026-09-01');
+  await page.getByLabel('종료일').fill('2026-11-30');
+  await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('유지 시간은?');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => fake.turns.at(-1)?.period).toEqual({ since: '2026-09-01', until: '2026-11-30', read_period: false });
+  await expect(page.getByRole('status').filter({ hasText: /→/ })).toHaveCount(0);  // that turn has ended
+  // left at "from the question", nothing is sent: the server reads the question
+  await page.getByRole('combobox', { name: '기간' }).selectOption({ label: '기간: 질문에서' });
+  await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('지난달 유지 시간은?');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => fake.turns.at(-1)?.question).toBe('지난달 유지 시간은?');
+  expect(fake.turns.at(-1)?.period).toEqual({});
 });
 
 test('a reload shows what was found and answered without asking again', async ({ page }) => {
@@ -1012,51 +1031,48 @@ test('a document opens its original in the app this computer opens it with', asy
 const english = async (page: import('@playwright/test').Page) =>
   page.addInitScript(() => localStorage.setItem('lang', 'en'));
 
-async function connectNaverWorks(page: import('@playwright/test').Page) {
+/** The account Thunderbird keeps, connected: how a mailbox is connected in the public app. */
+async function connectMailbox(page: import('@playwright/test').Page, fake: Awaited<ReturnType<typeof fakeApi>>) {
+  fake.mail.thunderbird.installed = true;
+  fake.mail.thunderbird.accounts = [{ directory: '/invented/ImapMail/imap.gmail.com', address: 'kim@invented.test', connected: false }];
   await page.goto('/manage/mail');
-  await page.getByLabel('Mail service').selectOption({ label: 'NAVER WORKS' });
-  await expect(page.getByLabel('IMAP server')).toHaveValue('imap.worksmobile.com');
-  await page.getByLabel('Email address').fill('kim@invented.test');
-  await page.getByLabel('App password').fill('invented-app-password');
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('region', { name: 'Connect Gmail and Outlook with Thunderbird' }).getByRole('button', { name: 'Connect' }).click();
 }
 
-test('a mailbox is connected with a preset, counted, and asked before it is read', async ({ page }) => {
+
+test('Gmail connects through Thunderbird: installed, opened to add the account, then connected', async ({ page }) => {
   await english(page);
   const fake = await fakeApi(page);
-  await connectNaverWorks(page);
-  await expect(page.getByLabel('App password')).toHaveValue('');  // never kept in the page
-  await expect(page.getByLabel('App password')).toHaveAttribute('type', 'password');
+  await page.goto('/manage/mail');
+  await expect(page.getByRole('heading', { name: 'Connect Gmail and Outlook with Thunderbird' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Sign in with (Google|Microsoft)/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /Install Thunderbird/ }).click();
+  await page.getByRole('button', { name: 'Add a mail account in Thunderbird' }).click();
+  expect(fake.mail.thunderbird.opened).toBe(1);
+  // The account Thunderbird signed in to shows up by itself; connecting it counts it.
+  const box = page.getByRole('region', { name: 'Connect Gmail and Outlook with Thunderbird' });
+  await box.getByRole('button', { name: 'Connect' }).click();
   await expect(page.getByTestId('mail-question')).toHaveText('1,240 messages since 2021-03 · 96 attachments (38 MB)');
-  expect(fake.mail.connected).toEqual([{ host: 'imap.worksmobile.com', port: 993, address: 'kim@invented.test', password: 'invented-app-password' }]);
-  await expect(page.getByRole('button', { name: 'Only the last 12 months' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
-  await page.getByRole('button', { name: 'Read all' }).click();
-  await expect.poll(() => fake.mail.read).toEqual([null]);
+  await expect(box.getByText('Connected')).toBeVisible();
 });
 
-test('Gmail is connected by a Google sign-in and asked about like any mailbox', async ({ page }) => {
+test('with mail connected, starting at login is offered once and Thunderbird closed is said', async ({ page }) => {
   await english(page);
-  await fakeApi(page);
-  await page.goto('/manage/mail');
-  await page.getByRole('button', { name: 'Sign in with Google' }).click();
-  // The account the browser signed in lands on the server; the page asks for it until it does.
-  await expect(page.getByTestId('mail-question')).toHaveText('3,200 messages since 2021-04 · 410 with attachments');
-  await expect(page.getByRole('button', { name: 'Read all' })).toBeVisible();
-});
-
-test('Outlook, personal or work, is connected by a Microsoft sign-in', async ({ page }) => {
-  await english(page);
-  await fakeApi(page);
-  await page.goto('/manage/mail');
-  await page.getByRole('button', { name: 'Sign in with Microsoft' }).click();
-  await expect(page.getByTestId('mail-question')).toHaveText('870 messages since 2023-06 · 64 with attachments');
+  const fake = await fakeApi(page);
+  fake.mail.thunderbird.running = false;
+  await connectMailbox(page, fake);
+  await expect(page.getByText('Thunderbird is closed, so no new mail is coming in.')).toBeVisible();
+  await page.getByRole('button', { name: 'Start Thunderbird' }).click();
+  await expect(page.getByText('Thunderbird is closed, so no new mail is coming in.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Start with the computer' }).click();
+  expect(fake.mail.login).toEqual([true]);
+  await expect(page.getByRole('button', { name: 'Start with the computer' })).toHaveCount(0);
 });
 
 test('only the last months reads from that date and offers the earlier mail later', async ({ page }) => {
   await english(page);
   const fake = await fakeApi(page);
-  await connectNaverWorks(page);
+  await connectMailbox(page, fake);
   await page.getByLabel('Months').fill('6');
   await page.getByRole('button', { name: 'Only the last 6 months' }).click();
   await expect.poll(() => fake.mail.read.length).toBe(1);
@@ -1066,13 +1082,6 @@ test('only the last months reads from that date and offers the earlier mail late
   await expect.poll(() => fake.mail.earlier).toBe(1);
 });
 
-test('a refused login says the server\'s words beside the form', async ({ page }) => {
-  await english(page);
-  await fakeApi(page, { mailRefused: 'The mail server refused the login (invented).' });
-  await connectNaverWorks(page);
-  await expect(page.getByRole('form', { name: 'Connect' }).getByRole('alert')).toHaveText('The mail server refused the login (invented).');
-  await expect(page.getByTestId('mail-question')).toHaveCount(0);
-});
 
 test('a mail workspace shows no folder, drive or upload entries', async ({ page }) => {
   await english(page);
@@ -1127,7 +1136,7 @@ test('a message opens with its headers, body and attachments', async ({ page }) 
 test('Cancel on the first question forgets the account and its empty workspace at once', async ({ page }) => {
   await english(page);
   const fake = await fakeApi(page);
-  await connectNaverWorks(page);
+  await connectMailbox(page, fake);
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect.poll(() => fake.mail.left).toEqual(['a1:delete']);
   await expect(page.getByTestId('mail-question')).toHaveCount(0);
@@ -1136,7 +1145,7 @@ test('Cancel on the first question forgets the account and its empty workspace a
 test('disconnecting keeps the workspace at one click, and deletes it only once its address is typed', async ({ page }) => {
   await english(page);
   const fake = await fakeApi(page);
-  await connectNaverWorks(page);
+  await connectMailbox(page, fake);
   await page.getByRole('button', { name: 'Read all' }).click();
   await page.getByRole('button', { name: 'Disconnect' }).click();
   const del = page.getByRole('button', { name: 'Delete its workspace too' });
@@ -1145,7 +1154,7 @@ test('disconnecting keeps the workspace at one click, and deletes it only once i
   await del.click();
   await expect.poll(() => fake.mail.left).toEqual(['a1:delete']);
 
-  await connectNaverWorks(page);
+  await connectMailbox(page, fake);
   await page.getByRole('button', { name: 'Read all' }).click();
   await page.getByRole('button', { name: 'Disconnect' }).click();
   await page.getByRole('button', { name: 'Keep its workspace' }).click();

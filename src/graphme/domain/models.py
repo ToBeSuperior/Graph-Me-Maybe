@@ -333,7 +333,7 @@ class HierarchyFigureGroup(DomainModel):
     """
 
     figure_id: str = Field(min_length=1)
-    member_ids: tuple[str, ...] = Field(min_length=1, max_length=50)
+    member_ids: tuple[str, ...] = Field(min_length=1)  # bounded by its page's units
 
     @model_validator(mode="after")
     def validate_members(self) -> HierarchyFigureGroup:

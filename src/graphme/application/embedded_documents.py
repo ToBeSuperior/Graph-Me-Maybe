@@ -29,6 +29,7 @@ import email.policy
 import hashlib
 import io
 import logging
+import os
 import re
 import struct
 import zipfile
@@ -195,6 +196,9 @@ def unpack_embedded(sources: list[Path], into: Path) -> list[Path]:
             target = into / each.name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(each.content)
+            # Dated as its carrier: a mail's attachment as the mail was sent, not as unpacked.
+            carrier = source.stat()
+            os.utime(target, ns=(carrier.st_atime_ns, carrier.st_mtime_ns))
             unpacked[key] = target
     return [*sources, *unpacked.values()]
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from pydantic import BaseModel, Field
 
@@ -51,7 +52,15 @@ SPLIT_SYSTEM = (
     "they are written in, put in `translated` each query again in every sample's language "
     "that is not the question's, as those documents would word it -- names, numbers and "
     "codes kept as written. Leave `translated` empty when every sample is in the question's "
-    "language or no samples follow."
+    "language or no samples follow.\n\n"
+    "The question opens with the day it is asked on. When it keeps what it asks about to a "
+    "time -- last month, recently, this year, the third quarter of 2025, since March -- put in "
+    "`period` the words of the question that say so (`said`, copied as written) and the first "
+    "and last day they mean, counted from that day, as YYYY-MM-DD (`since`, `until`; an empty "
+    "string for an end left open). \"Recent\" or \"latest\" with no length means the last 30 "
+    "days; a week starts on Monday. A day the question asks a value on (\"stock as of "
+    "2025-07-15\"), or a year that is part of a name (\"the 2023 audit report\"), is not a "
+    "period: then `period` is null. Leave the period's words out of the queries."
 )
 """How a question asking several things -- a problem and how competitors handled it -- is
 cut into one search each: one search for both finds what the nearer part is about."""
@@ -100,6 +109,14 @@ class _Claims(BaseModel):
 MAX_QUERIES = 3
 
 
+class _Period(BaseModel):
+    """The days a question keeps to, as the model wrote them (SPLIT_SYSTEM)."""
+
+    said: str
+    since: str
+    until: str
+
+
 class _Split(BaseModel):
     """The split as the model wrote it. A list past what is asked for is cut where it is
     read (`GraphRag._split_question`), not thrown away whole with the rest of the answer."""
@@ -109,6 +126,8 @@ class _Split(BaseModel):
     """Phrases of the question naming one particular document, as written."""
     translated: list[str] = Field(default_factory=list)
     """The queries again in the documents' languages the question is not in."""
+    period: _Period | None = None
+    """The days the question keeps to; None when it names none."""
 
 
 class _FollowUp(_Split):
@@ -141,6 +160,11 @@ def _prompt(question: str, context: str, history: Sequence[Turn] = ()) -> str:
     if _is_english(question):
         return prompt.replace("\n\nAnswer:", "\n\nAnswer in English:")
     return prompt
+
+
+def asked_on(day: date, asked: str) -> str:
+    """What a split is sent, opening with the day it is asked on: a period is counted from it."""
+    return f"Asked on {day.isoformat()} ({day:%A}).\n\n{asked}"
 
 
 def asked_after(history: Sequence[Turn], asked: str) -> str:

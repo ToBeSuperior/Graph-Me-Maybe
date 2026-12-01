@@ -48,6 +48,10 @@ and put the results together by `document_id`. Workspaces are graphs kept apart;
 only once switched on for MCP in the app."""
 
 
+def _period(since: str | None, until: str | None) -> dict[str, str]:
+    """The days a tool's question is kept to, as the server takes them: only those given."""
+    return {k: v for k, v in (("since", since), ("until", until)) if v}
+
 def _cut(text: str, at: int) -> str:
     return text if len(text) <= at else f"{text[:at]} (+{len(text) - at} characters)"
 
@@ -215,17 +219,22 @@ def build_server(client: httpx.Client) -> FastMCP:
 
     @server.tool()
     def search(question: str, top_k: int = 5, workspace: str | None = None,
-               workspaces: list[str] | None = None) -> dict[str, Any]:
+               workspaces: list[str] | None = None, since: str | None = None,
+               until: str | None = None) -> dict[str, Any]:
         """Search the user's own documents: the passages that answer a question, best first,
         top_k documents' worth, each with the documents linked to its own (cites, cited_by,
         similar). Use it for any question their files could answer. No answer is written: read
         the passages, then get_outline / read_node for more. `workspaces` searches several at
         once, each passage naming its workspace. It is cheap (no model call): for a broad
         question, call it several times with different wordings and keywords, and raise top_k
-        (up to 20), rather than trusting one query to reach every document."""
+        (up to 20), rather than trusting one query to reach every document. `since` and
+        `until` (YYYY-MM-DD, inclusive) keep it to documents of those days -- a mail by when it
+        was sent, a file by when it was last changed; without them a period the question names
+        ("last month", "지난달") is read from it, and `period` says what was kept to."""
         found = post("/v1/search", {"question": question, "documents": top_k,
-                                    **asked_of(workspace, workspaces)})
-        return {"text_only": found.get("text_only", False), "sources": [
+                                    **asked_of(workspace, workspaces), **_period(since, until)})
+        return {"text_only": found.get("text_only", False),
+                **({"period": found["period"]} if found.get("period") else {}), "sources": [
             {"document_id": s["document_id"], "file": shown_name(s["file"]),
              "score": round(s["score"], 3),
              "passage_id": s["id"], "text": _cut(s["context"], PASSAGE_CHARS),
@@ -239,15 +248,18 @@ def build_server(client: httpx.Client) -> FastMCP:
 
     @server.tool()
     def ask(question: str, top_k: int = 5, workspace: str | None = None,
-            workspaces: list[str] | None = None) -> dict[str, Any]:
+            workspaces: list[str] | None = None, since: str | None = None,
+            until: str | None = None) -> dict[str, Any]:
         """An answer written by the model set in Graph-Me-Maybe (it costs that model's calls),
         with the passages it was written from and `claims`, each statement of it checked against
         them (`supported`, else a `correction`); `workspaces` asks several at once. It reads
         what one question finds: for a question spanning many documents, gather them with several
-        `search` calls first, or ask each part of the question on its own."""
+        `search` calls first, or ask each part of the question on its own. `since` and `until`
+        keep it to a period, as in `search`."""
         answer = post("/v1/ask", {"question": question, "documents": top_k,
-                                  **asked_of(workspace, workspaces)})
+                                  **asked_of(workspace, workspaces), **_period(since, until)})
         return {"answer": answer["answer"], "text_only": answer.get("text_only", False),
+                **({"period": answer["period"]} if answer.get("period") else {}),
                 "claims": answer.get("claims", []),
                 "sources": [{"document_id": s["document_id"], "file": shown_name(s["file"]),
                              "passage_id": s["id"],

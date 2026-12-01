@@ -20,6 +20,8 @@ from concurrent import futures
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
+from datetime import date, datetime, timedelta
+from datetime import time as day_time
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar, cast
 from urllib.parse import quote
@@ -252,6 +254,30 @@ def streamed(work: Callable[[Said], object]) -> StreamingResponse:
                              headers={"Cache-Control": "no-cache"})
 
 
+
+
+
+
+def threaded(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each message with the first message of its conversation (`thread`), followed back
+    along what each answers; a message alone is a conversation of its own only when another
+    answers it. `replies_to` is the space's, not the list's: it is taken off."""
+    answers = {i["document_id"]: i["replies_to"] for i in items
+               if i.get("document_id") and i.get("replies_to")}
+    answered = set(answers.values())
+
+    def first(doc: str) -> str:
+        seen = {doc}
+        while (up := answers.get(doc)) is not None and up not in seen:
+            seen.add(up)
+            doc = up
+        return doc
+
+    return [{**{k: v for k, v in i.items() if k != "replies_to"},
+             "thread": first(i["document_id"]) if i.get("document_id") and (
+                 i["document_id"] in answers or i["document_id"] in answered) else None}
+            for i in items]
+
 @contextmanager
 def refused() -> Iterator[None]:
     """What the call inside says it refuses, as HTTP: a value it does not take (400), a thing
@@ -290,13 +316,6 @@ def opened_in_browser(url: str) -> dict[str, str]:
     with contextlib.suppress(Exception):
         processes.open_in_browser(url)
     return {"url": url}
-
-
-def connected_page(added: dict[str, Any]) -> str:
-    """What the sign-in tab says once a mailbox is connected."""
-    return (f"{added['address']} is connected. You can close this tab and go back to "
-            "Graph-Me-Maybe: it counts the mailbox, then reads it, or asks how much to read "
-            "when it is large.")
 
 
 def _closing_page(said: str) -> str:
@@ -362,50 +381,6 @@ def create_app(
             return _closing_page(f"Box was not connected: {refusal}")
         return _closing_page("Box is connected. You can close this tab, go back to "
                              "Graph-Me-Maybe and pick the folders to read.")
-
-    signed_in: dict[str, str] = {}
-    """state -> the page it answered: a browser asking the address again (a reload, a
-    prefetch) after the sign-in finished is shown the same page, not a refusal."""
-
-    def answered(state: str, page: str) -> str:
-        signed_in[state] = page
-        while len(signed_in) > 20:
-            signed_in.pop(next(iter(signed_in)))
-        return page
-
-    @app.get("/v1/mail/google/callback", response_class=HTMLResponse, include_in_schema=False,
-             dependencies=[HERE])
-    def google_callback(state: str = "", code: str | None = None,
-                        error: str | None = None) -> str:
-        """Where Google sends the browser back -- outside the key, as Box's: the sign-in's
-        state, started by this process, is what proves it. The account is counted here."""
-        if state in signed_in:
-            return signed_in[state]
-        google = demo.google_sign_in()
-        try:
-            if google is None:
-                raise LookupError("Gmail sign-in is not set up in this build")
-            added = demo.connected(demo.mail_accounts().add_gmail(
-                google.finish(state=state, code=code, error=error)))
-        except (LookupError, ValueError) as refusal:
-            return _closing_page(f"Gmail was not connected: {refusal}")
-        return answered(state, _closing_page(connected_page(added)))
-
-    @app.get("/v1/mail/microsoft/callback", response_class=HTMLResponse,
-             include_in_schema=False, dependencies=[HERE])
-    def microsoft_callback(state: str = "", code: str | None = None,
-                           error: str | None = None,
-                           error_description: str | None = None) -> str:
-        """Where Microsoft sends the browser back, as Google's: the account is counted here."""
-        if state in signed_in:
-            return signed_in[state]
-        try:
-            refresh = demo.microsoft_sign_in().finish(state=state, code=code, error=error,
-                                                      description=error_description)
-            added = demo.connected(demo.mail_accounts().add_outlook(refresh))
-        except (LookupError, ValueError) as refusal:
-            return _closing_page(f"Outlook was not connected: {refusal}")
-        return answered(state, _closing_page(connected_page(added)))
 
     @app.get("/health", response_model=api.Health)
     def health() -> dict[str, str]:
@@ -610,35 +585,66 @@ def create_app(
 
     @v1.get("/mail/accounts", response_model=list[api.MailAccount])
     def mail_accounts() -> list[dict[str, Any]]:
-        """Every account connected; never a password."""
+        """Every account connected."""
         return shown_accounts() if demo.workspaces is not None else []
 
-    @v1.post("/mail/accounts", response_model=api.MailAccount, dependencies=[HERE])
-    def mail_connect(body: api.MailConnect) -> dict[str, Any]:
-        """The login checked and a workspace made for it, named after the address; the mailbox
-        is then counted behind, a small one read whole and a large one left to be asked about
-        (`Demo.connected`). 400 with the server's words when it refuses."""
+    @v1.get("/mail/thunderbird", response_model=list[api.ThunderbirdAccount])
+    def mail_thunderbird() -> list[dict[str, Any]]:
+        """The accounts the Thunderbird on this machine keeps mail for: connected with no
+        sign-in of the app's own, Thunderbird having signed in. None when it is not here."""
+        return demo.mail_accounts().thunderbird() if demo.workspaces is not None else []
+
+    @v1.get("/login-item", response_model=api.LoginItem)
+    def login_item_state() -> dict[str, Any]:
+        """Whether Graph-Me-Maybe starts when the user logs in."""
+        from graphme import login_item
+        supported = sys.platform in ("darwin", "win32")
+        return {"enabled": supported and login_item.enabled(), "supported": supported}
+
+    @v1.put("/login-item", response_model=api.LoginItem, dependencies=[HERE])
+    def login_item_change(body: api.LoginItemChange) -> dict[str, Any]:
+        """Start at login switched on or off, as the icon's menu switches it."""
+        from graphme import login_item
+        from graphme.agent import agent_command
+        from graphme.config import app_home
         with refused():
-            return demo.connected(
-                demo.mail_accounts().add(body.host, body.port, body.address, body.password))
+            try:
+                if body.enabled:
+                    login_item.enable(agent_command(app_home()))
+                else:
+                    login_item.disable()
+            except OSError as error:
+                raise ValueError(str(error)) from error
+        return login_item_state()
 
-    @v1.post("/mail/google/connect", response_model=api.BoxConnect, dependencies=[HERE])
-    def mail_google_connect(request: Request) -> dict[str, str]:
-        """Sign in to Google in the browser to read Gmail, read-only; the account is kept, and
-        counted, when Google sends the browser back. 404 in a build without Google's client."""
-        google = demo.google_sign_in()
-        if google is None:
-            raise HTTPException(404, "Gmail sign-in is not set up in this build -- connect "
-                                     "Gmail over IMAP with an app password instead")
-        return opened_in_browser(google.start(f"{request.base_url}v1/mail/google/callback"))
+    @v1.get("/mail/thunderbird/app", response_model=api.ThunderbirdAppState)
+    def mail_thunderbird_app() -> dict[str, Any]:
+        """Whether Thunderbird is on this machine, or being installed."""
+        return demo.thunderbird_app().state()
 
-    @v1.post("/mail/microsoft/connect", response_model=api.BoxConnect, dependencies=[HERE])
-    def mail_microsoft_connect(request: Request) -> dict[str, str]:
-        """Sign in to Microsoft in the browser to read Outlook mail, personal or work,
-        read-only; the account is kept, and counted, when Microsoft sends the browser back."""
-        # `localhost`, not 127.0.0.1: the address Microsoft lets a desktop app use, any port.
-        return opened_in_browser(demo.microsoft_sign_in().start(
-            f"http://localhost:{request.url.port}/v1/mail/microsoft/callback"))
+    @v1.post("/mail/thunderbird/install", response_model=api.ThunderbirdAppState,
+             dependencies=[HERE])
+    def mail_thunderbird_install(body: api.ThunderbirdInstall) -> dict[str, Any]:
+        """Mozilla's Thunderbird downloaded, checked to be signed by Mozilla and installed,
+        behind; the page follows `installing`. Only when the user asks."""
+        demo.thunderbird_app().install(body.language)
+        return demo.thunderbird_app().state()
+
+    @v1.post("/mail/thunderbird/open", response_model=api.ThunderbirdAppState,
+             dependencies=[HERE])
+    def mail_thunderbird_open() -> dict[str, Any]:
+        """Thunderbird started: with no account, its first run asks for one and signs in to
+        it; `GET /v1/mail/thunderbird` then lists it. 404 when it is not installed."""
+        with refused():
+            demo.thunderbird_app().open()
+        return demo.thunderbird_app().state()
+
+    @v1.post("/mail/thunderbird", response_model=api.MailAccount, dependencies=[HERE])
+    def mail_thunderbird_connect(body: api.ThunderbirdConnect) -> dict[str, Any]:
+        """One of those accounts read into a workspace of its own, counted first as any mail
+        account is (`Demo.connected`). 400 for a folder that is not one, or one connected."""
+        with refused():
+            return demo.connected(demo.mail_accounts().add_thunderbird(body.directory))
 
     @v1.post("/mail/accounts/{account}/read", status_code=202, response_model=api.BuildState,
              dependencies=[HERE])
@@ -659,7 +665,7 @@ def create_app(
                 dependencies=[HERE])
     def mail_disconnect(account: str,
                         workspace: Literal["delete", "keep"] = "keep") -> list[dict[str, Any]]:
-        """The password and the messages kept forgotten. The account's workspace is deleted
+        """The account and the messages kept forgotten. The account's workspace is deleted
         when asked (409 while it is open, and nothing is forgotten then), else it stays as an
         ordinary one."""
         with refused():
@@ -812,7 +818,8 @@ def create_app(
             return {"space_ok": True, "items": by_family([
                 {"name": d["label"], "format": Path(d["label"]).suffix.lower().lstrip("."),
                  "in_space": True, "document_id": d["id"], "file_id": None, "state": "idle",
-                 "modified": d.get("modified_at"), "web_url": d.get("web_url")}
+                 "modified": d.get("modified_at"), "web_url": d.get("web_url"),
+                 **mail_of(d)}
                 for d in documents], held.version_pairs())}
         catalog = list(demo.catalog.items())  # other threads add to it while this reads
         reading = {str(Path(path).resolve()): doc for doc, path in catalog}
@@ -850,7 +857,7 @@ def create_app(
             items.append({"name": d["label"], "format": Path(d["label"]).suffix.lower().lstrip("."),
                           "in_space": True, "document_id": d["id"], "file_id": file_id,
                           "state": state(file_id), "modified": d.get("modified_at"),
-                          "web_url": d.get("web_url")})
+                          "web_url": d.get("web_url"), **mail_of(d)})
         items += [
             {"name": Path(path).name, "format": Path(path).suffix.lower().lstrip("."),
              "in_space": False, "document_id": None, "file_id": doc, "state": state(doc),
@@ -859,10 +866,16 @@ def create_app(
         ]
         return {"items": by_family(items, pairs), "space_ok": space_ok}
 
+    def mail_of(document: dict[str, Any]) -> dict[str, Any]:
+        """A document's place among mail: the message it answers, the mail that carried it."""
+        return {"replies_to": document.get("replies_to"),
+                "attached_to": document.get("attached_to")}
+
     def by_family(items: list[dict[str, Any]],
                   pairs: list[tuple[Member, Member]]) -> list[dict[str, Any]]:
         """`items` with each family (`versions.by_document`) one row, its latest file's, the
-        others folded under it (`versions`)."""
+        others folded under it (`versions`); each message with its conversation (`thread`)."""
+        items = threaded(items)
         family = by_document(pairs)
         listed = {item["document_id"] for item in items if item["document_id"]}
         rows: list[dict[str, Any]] = []
@@ -958,6 +971,9 @@ def create_app(
         # The file paths are this machine's; only the library matches on them.
         shown = [{k: v for k, v in d.items() if k != "source_path"}
                  for d in documents if d["id"] in on]
+        # A reply is a line to the message it answers, as a document is to one it names.
+        links = [*links, *({"from": d["id"], "to": d["replies_to"], "count": 1,
+                            "matched_by": ["reply"]} for d in documents if d.get("replies_to"))]
         return {"documents": shown, "total": len(documents),
                 "links": [x for x in links if x["from"] in on and x["to"] in on],
                 "similar": [x for x in similar if x["from"] in on and x["to"] in on]}
@@ -1249,10 +1265,33 @@ def create_app(
         """The conversation's earlier turns, as a follow-up is asked after them."""
         return [Turn(turn.question, turn.answer) for turn in request.history]
 
-    def scoped(request: api.Question) -> frozenset[str] | None:
-        """The documents a question is about; None for all of them. Each workspace is asked
-        with the same ids: they come from content, so one may be in several."""
-        return None if request.only is None else frozenset(request.only)
+    def scoped(request: api.Question) -> tuple[frozenset[str] | None, dict[str, Any] | None]:
+        """The documents a question is about -- None for all of them -- and the period it was
+        kept to (`api.Period`). Each workspace is asked with the same ids: they come from
+        content, so one may be in several. A period holding no document keeps to none: every
+        document is asked, and the period says so (`kept`)."""
+        only = None if request.only is None else frozenset(request.only)
+        chosen = request.since is not None or request.until is not None
+        asked_in: list[str | None] = [*dict.fromkeys(request.workspaces or [])] or [
+            request.workspace]
+        # Read by the split the search makes anyway (`GraphRag.question_period`): no call more.
+        read = (None if chosen or not request.read_period
+                else rag_of(asked_in[0])[0].question_period(request.question, turns(request)))
+        if not chosen and read is None:
+            return only, None
+        since, until = (read[0], read[1]) if read else (request.since, request.until)
+        start = datetime.combine(since or date(1900, 1, 1), day_time()).timestamp()
+        end = datetime.combine((until or date(2999, 12, 30)) + timedelta(days=1),
+                               day_time()).timestamp()
+        # ponytail: one id set for every workspace asked; a document dated differently in
+        # two workspaces counts as in the period if either says so.
+        dated = frozenset().union(*(rag_of(ws)[0].documents_between(start, end)
+                                    for ws in asked_in))
+        period = {"since": since, "until": until, "said": read[2] if read else None,
+                  "kept": bool(dated)}
+        if not dated:
+            return only, period
+        return (dated if only is None else only & dated), period
 
     def excluded(request: api.Question) -> dict[str, frozenset[str]]:
         """The documents left out of a question, as the search is handed them: nothing when
@@ -1315,7 +1354,7 @@ def create_app(
         return found_of(request)
 
     def found_of(request: api.Question) -> dict[str, Any]:
-        history, only, exclude = turns(request), scoped(request), excluded(request)
+        (only, period), history, exclude = scoped(request), turns(request), excluded(request)
         found, text_only, queries = asked(
             request,
             lambda rag, question, n: rag.find(question, documents=n, history=history, only=only,
@@ -1325,7 +1364,7 @@ def create_app(
             lambda each, _, n: find_across([(ws, got) for ws, _, got in each], n,
                                            rrf_k=demo.settings.rrf_k))
         return {"sources": named(request, found), "text_only": text_only,
-                "queries": list(queries)}
+                "queries": list(queries), "period": period}
 
     @v1.post("/ask", response_model=api.Answer)
     def ask(request: api.Question, http: Request) -> dict[str, Any] | Response:
@@ -1341,7 +1380,7 @@ def create_app(
     def answer_of(request: api.Question,
                   shown: Callable[[GraphAnswer], None] | None = None) -> dict[str, Any]:
         """`request` answered; `shown` is handed the answer before its claims are checked."""
-        history, only, exclude = turns(request), scoped(request), excluded(request)
+        (only, period), history, exclude = scoped(request), turns(request), excluded(request)
         answer, text_only, queries = asked(
             request,
             lambda rag, question, n: rag.ask(question, documents=n, history=history, only=only,
@@ -1353,7 +1392,7 @@ def create_app(
         return {"answer": answer.text, "sources": named(request, answer.sources),
                 "queries": list(queries),
                 "text_only": text_only, "claims": [asdict(c) for c in answer.claims],
-                "checked": answer.checked}
+                "checked": answer.checked, "period": period}
 
     def named(request: api.Question, sources: list[GraphSource]) -> list[dict[str, Any]]:
         """The sources, each naming its workspace: one searched alone is the one asked."""

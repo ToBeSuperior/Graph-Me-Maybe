@@ -52,6 +52,9 @@ class _Space:
 
 
 class _Rag:
+    def question_period(self, question: str, history: Any = ()) -> Any:
+        return None  # the split names no period
+
     def __init__(self) -> None:
         self.asked: list[tuple[str, int]] = []
 

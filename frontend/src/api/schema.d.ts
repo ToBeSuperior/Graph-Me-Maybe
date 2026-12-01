@@ -374,24 +374,88 @@ export interface paths {
         };
         /**
          * Mail Accounts
-         * @description Every account connected; never a password.
+         * @description Every account connected.
          */
         get: operations["mail_accounts_v1_mail_accounts_get"];
         put?: never;
-        /**
-         * Mail Connect
-         * @description The login checked and a workspace made for it, named after the address; the mailbox
-         *     is then counted behind, a small one read whole and a large one left to be asked about
-         *     (`Demo.connected`). 400 with the server's words when it refuses.
-         */
-        post: operations["mail_connect_v1_mail_accounts_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/mail/google/connect": {
+    "/v1/mail/thunderbird": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mail Thunderbird
+         * @description The accounts the Thunderbird on this machine keeps mail for: connected with no
+         *     sign-in of the app's own, Thunderbird having signed in. None when it is not here.
+         */
+        get: operations["mail_thunderbird_v1_mail_thunderbird_get"];
+        put?: never;
+        /**
+         * Mail Thunderbird Connect
+         * @description One of those accounts read into a workspace of its own, counted first as any mail
+         *     account is (`Demo.connected`). 400 for a folder that is not one, or one connected.
+         */
+        post: operations["mail_thunderbird_connect_v1_mail_thunderbird_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/login-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Login Item State
+         * @description Whether Graph-Me-Maybe starts when the user logs in.
+         */
+        get: operations["login_item_state_v1_login_item_get"];
+        /**
+         * Login Item Change
+         * @description Start at login switched on or off, as the icon's menu switches it.
+         */
+        put: operations["login_item_change_v1_login_item_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mail/thunderbird/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mail Thunderbird App
+         * @description Whether Thunderbird is on this machine, or being installed.
+         */
+        get: operations["mail_thunderbird_app_v1_mail_thunderbird_app_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mail/thunderbird/install": {
         parameters: {
             query?: never;
             header?: never;
@@ -401,18 +465,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mail Google Connect
-         * @description Sign in to Google in the browser to read Gmail, read-only; the account is kept, and
-         *     counted, when Google sends the browser back. 404 in a build without Google's client.
+         * Mail Thunderbird Install
+         * @description Mozilla's Thunderbird downloaded, checked to be signed by Mozilla and installed,
+         *     behind; the page follows `installing`. Only when the user asks.
          */
-        post: operations["mail_google_connect_v1_mail_google_connect_post"];
+        post: operations["mail_thunderbird_install_v1_mail_thunderbird_install_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/mail/microsoft/connect": {
+    "/v1/mail/thunderbird/open": {
         parameters: {
             query?: never;
             header?: never;
@@ -422,11 +486,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mail Microsoft Connect
-         * @description Sign in to Microsoft in the browser to read Outlook mail, personal or work,
-         *     read-only; the account is kept, and counted, when Microsoft sends the browser back.
+         * Mail Thunderbird Open
+         * @description Thunderbird started: with no account, its first run asks for one and signs in to
+         *     it; `GET /v1/mail/thunderbird` then lists it. 404 when it is not installed.
          */
-        post: operations["mail_microsoft_connect_v1_mail_microsoft_connect_post"];
+        post: operations["mail_thunderbird_open_v1_mail_thunderbird_open_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -486,7 +550,7 @@ export interface paths {
         post?: never;
         /**
          * Mail Disconnect
-         * @description The password and the messages kept forgotten. The account's workspace is deleted
+         * @description The account and the messages kept forgotten. The account's workspace is deleted
          *     when asked (409 while it is open, and nothing is forgotten then), else it stays as an
          *     ordinary one.
          */
@@ -1446,6 +1510,7 @@ export interface components {
              * @default false
              */
             checked: boolean;
+            period?: components["schemas"]["Period"] | null;
         };
         /** AuraUpload */
         AuraUpload: {
@@ -1774,6 +1839,7 @@ export interface components {
              * @default false
              */
             text_only: boolean;
+            period?: components["schemas"]["Period"] | null;
         };
         /** GraphNode */
         GraphNode: {
@@ -1842,6 +1908,10 @@ export interface components {
             web_url?: string | null;
             /** Versions */
             versions?: components["schemas"]["VersionOf"][];
+            /** Thread */
+            thread?: string | null;
+            /** Attached To */
+            attached_to?: string | null;
         };
         /** LinkedDocument */
         LinkedDocument: {
@@ -1880,6 +1950,21 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** LoginItem */
+        LoginItem: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Supported
+             * @default true
+             */
+            supported: boolean;
+        };
+        /** LoginItemChange */
+        LoginItemChange: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** MailAccount */
         MailAccount: {
             /** Id */
@@ -1889,7 +1974,7 @@ export interface components {
              * @default imap
              * @enum {string}
              */
-            kind: "imap" | "gmail" | "outlook";
+            kind: "imap" | "gmail" | "outlook" | "thunderbird";
             /** Host */
             host: string;
             /** Port */
@@ -1902,7 +1987,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "counting" | "counted" | "reading" | "current" | "error";
+            state: "waiting" | "counting" | "counted" | "reading" | "current" | "error";
             /** Counting */
             counting?: number | null;
             count?: components["schemas"]["MailCountState"] | null;
@@ -1917,20 +2002,6 @@ export interface components {
              * @default 0
              */
             waiting: number;
-        };
-        /** MailConnect */
-        MailConnect: {
-            /** Host */
-            host: string;
-            /**
-             * Port
-             * @default 993
-             */
-            port: number;
-            /** Address */
-            address: string;
-            /** Password */
-            password: string;
         };
         /** MailCountState */
         MailCountState: {
@@ -2038,6 +2109,23 @@ export interface components {
             /** File Id */
             file_id: string;
         };
+        /**
+         * Period
+         * @description The days a question was kept to.
+         */
+        Period: {
+            /** Since */
+            since?: string | null;
+            /** Until */
+            until?: string | null;
+            /** Said */
+            said?: string | null;
+            /**
+             * Kept
+             * @default true
+             */
+            kept: boolean;
+        };
         /** Placed */
         Placed: {
             /** Page */
@@ -2074,6 +2162,15 @@ export interface components {
             only?: string[] | null;
             /** Exclude */
             exclude?: string[] | null;
+            /** Since */
+            since?: string | null;
+            /** Until */
+            until?: string | null;
+            /**
+             * Read Period
+             * @default true
+             */
+            read_period: boolean;
         };
         /** ReadRequest */
         ReadRequest: {
@@ -2291,6 +2388,43 @@ export interface components {
             /** Error */
             error?: string | null;
         };
+        /** ThunderbirdAccount */
+        ThunderbirdAccount: {
+            /** Directory */
+            directory: string;
+            /** Address */
+            address: string;
+            /** Connected */
+            connected: boolean;
+        };
+        /** ThunderbirdAppState */
+        ThunderbirdAppState: {
+            /** Installed */
+            installed: boolean;
+            /** Installing */
+            installing: boolean;
+            /** Error */
+            error?: string | null;
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+        };
+        /** ThunderbirdConnect */
+        ThunderbirdConnect: {
+            /** Directory */
+            directory: string;
+        };
+        /** ThunderbirdInstall */
+        ThunderbirdInstall: {
+            /**
+             * Language
+             * @default en
+             * @enum {string}
+             */
+            language: "ko" | "en";
+        };
         /**
          * Turn
          * @description An earlier question of the conversation and the answer it was given.
@@ -2311,6 +2445,15 @@ export interface components {
             stamp?: string | null;
             /** Exclude */
             exclude?: string[] | null;
+            /** Since */
+            since?: string | null;
+            /** Until */
+            until?: string | null;
+            /**
+             * Read Period
+             * @default true
+             */
+            read_period: boolean;
         };
         /** Ungrouped */
         Ungrouped: {
@@ -3092,7 +3235,27 @@ export interface operations {
             };
         };
     };
-    mail_connect_v1_mail_accounts_post: {
+    mail_thunderbird_v1_mail_thunderbird_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThunderbirdAccount"][];
+                };
+            };
+        };
+    };
+    mail_thunderbird_connect_v1_mail_thunderbird_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -3101,7 +3264,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MailConnect"];
+                "application/json": components["schemas"]["ThunderbirdConnect"];
             };
         };
         responses: {
@@ -3125,7 +3288,7 @@ export interface operations {
             };
         };
     };
-    mail_google_connect_v1_mail_google_connect_post: {
+    login_item_state_v1_login_item_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -3140,12 +3303,45 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BoxConnect"];
+                    "application/json": components["schemas"]["LoginItem"];
                 };
             };
         };
     };
-    mail_microsoft_connect_v1_mail_microsoft_connect_post: {
+    login_item_change_v1_login_item_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginItemChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mail_thunderbird_app_v1_mail_thunderbird_app_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -3160,7 +3356,60 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BoxConnect"];
+                    "application/json": components["schemas"]["ThunderbirdAppState"];
+                };
+            };
+        };
+    };
+    mail_thunderbird_install_v1_mail_thunderbird_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThunderbirdInstall"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThunderbirdAppState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mail_thunderbird_open_v1_mail_thunderbird_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThunderbirdAppState"];
                 };
             };
         };

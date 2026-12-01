@@ -15,6 +15,8 @@ from tests.public.server.conftest import FakeSpace, read_as, until
 
 class FakeRag:
     """Embeds when let: `release` holds it, so a test sees it under way."""
+    def question_period(self, question: str, history: Any = ()) -> Any:
+        return None  # the split names no period
 
     def __init__(self) -> None:
         self.release = threading.Event()
@@ -24,6 +26,9 @@ class FakeRag:
         self.release.wait(5)
         self.embedded += 1
         return 3
+
+    def embed_passages(self, document_ids: Any, on_progress: Any = None) -> int:
+        return 0
 
 
 def _file(demo: Demo, tmp_path: Path, name: str = "a.docx") -> str:
@@ -144,3 +149,54 @@ def test_only_a_build_or_a_reading_is_cancelled(demo: Demo, tmp_path: Path) -> N
     assert demo.cancel(build) is build
     release.set()
     assert until(lambda: build.state == "cancelled"), build
+
+
+def test_documents_are_embedded_as_they_are_put(demo: Demo, space: FakeSpace,
+                                                tmp_path: Path) -> None:
+    """Each document's passages are embedded behind the build once it is put, the last one
+    still being read; what spans the corpus (rating, likeness, versions) runs once at the end,
+    with nothing left to embed."""
+    said: list[tuple[str, Any]] = []
+    """("put", id), ("embed", ids) behind the build, ("settle", ids it still embedded)"""
+    first_embedded = threading.Event()
+    put = space.put_document
+
+    def put_document(extracted: Any) -> None:
+        put(extracted)
+        said.append(("put", extracted.document.id))
+    space.put_document = put_document  # type: ignore[method-assign]
+
+    class BehindRag:
+        def embed_passages(self, document_ids: Any, on_progress: Any = None) -> int:
+            said.append(("embed", list(document_ids)))
+            first_embedded.set()
+            return 2
+
+        def embed(self, *, on_progress: Any = None) -> int:
+            embedded = {i for kind, ids in said if kind == "embed" for i in ids}
+            left = [i for kind, i in said if kind == "put" and i not in embedded]
+            said.append(("settle", left))
+            return 2 * len(left)
+
+    demo.graph._rag = BehindRag()  # type: ignore[assignment]
+    demo.settings = demo.settings.model_copy(update={"embedding_key": "invented-key"})
+
+    def run(session: Any) -> None:
+        name = session.source.name
+        if name == "c.docx":  # read last: until the first is embedded, or two seconds
+            first_embedded.wait(2)
+        read_as(name[0], name)(session)
+
+    demo._run = run  # type: ignore[method-assign]
+    docs = [_file(demo, tmp_path, name) for name in ("a.docx", "b.docx", "c.docx")]
+    job = demo.build_corpus(docs, "")
+
+    assert until(lambda: job.state == "done"), job
+    embeds = [i for i, (kind, _) in enumerate(said) if kind == "embed"]
+    assert embeds and said[embeds[0]][1] == [said[0][1]], said  # the first put, first
+    assert embeds[0] < said.index(("put", "c")), said
+    settles = [ids for kind, ids in said if kind == "settle"]
+    assert len(settles) == 1 and said[-1][0] == "settle"
+    behind = {i for kind, ids in said if kind == "embed" for i in ids}
+    assert behind | set(settles[0]) == {"a", "b", "c"}  # every passage embedded, once
+    assert not behind & set(settles[0]) and job.embedded == 6

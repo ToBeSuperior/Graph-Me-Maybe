@@ -13,6 +13,7 @@ import { withDocument, withoutDocument } from './Composer';
 import type { TurnShape } from './Turn';
 import { useScopeDrop } from './useScopeDrop';
 import { useTurnStream } from './useTurnStream';
+import type { PeriodAsked } from './period';
 
 export function useConversation(id: string, { openThere, onAsk }: {
   /** A conversation begun in another workspace for the files it holds: opened. */
@@ -28,7 +29,7 @@ export function useConversation(id: string, { openThere, onAsk }: {
   const { data: build } = useBuild();
   const { live, ask, stop } = useTurnStream(id);
   /** A question asked while dropped files are still being built: asked once they are in. */
-  const [queued, setQueued] = useState<{ question: string; documents?: number } | null>(null);
+  const [queued, setQueued] = useState<{ question: string; documents?: number; period?: PeriodAsked } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   // the page's callbacks, read when used: a new one each render does not change what is handed down
   const said = useRef({ openThere, onAsk });
@@ -41,9 +42,9 @@ export function useConversation(id: string, { openThere, onAsk }: {
   const stamp = useMemo(() => (map.data && here ? graphStamp(map.data) : null), [map.data, here]);
   const labels = useMemo(() => new Map(map.data?.documents.map((d) => [d.id, d.label])), [map.data]);
 
-  const askNow = useCallback((question: string, documents?: number, exclude?: string[]) => {
+  const askNow = useCallback((question: string, documents?: number, exclude?: string[], period?: PeriodAsked) => {
     said.current.onAsk?.();
-    void ask(question, { documents, stamp, exclude });
+    void ask(question, { documents, stamp, exclude, period });
   }, [ask, stamp]);
 
   const setScope = useCallback(async (scope: string[] | null) => {
@@ -67,7 +68,7 @@ export function useConversation(id: string, { openThere, onAsk }: {
   const dropped = useScopeDrop({ active, onScope });
 
   useEffect(() => {
-    if (queued && !dropped.waiting) { askNow(queued.question, queued.documents); setQueued(null); }
+    if (queued && !dropped.waiting) { askNow(queued.question, queued.documents, undefined, queued.period); setQueued(null); }
   }, [queued, dropped.waiting, askNow]);
 
   const turns: TurnShape[] = kept?.turns ?? [];
@@ -84,7 +85,8 @@ export function useConversation(id: string, { openThere, onAsk }: {
   // Left out of the question asked again alone: the conversation's scope stays as it is.
   const without = useCallback((doc: TrailDoc, question: string) => askNow(question, undefined, [doc.id]), [askNow]);
   /** A question from the box: held while dropped files are built. */
-  const askBox = (question: string, documents?: number) => (dropped.waiting ? setQueued({ question, documents }) : askNow(question, documents));
+  const askBox = (question: string, documents?: number, period?: PeriodAsked) =>
+    (dropped.waiting ? setQueued({ question, documents, period }) : askNow(question, documents, undefined, period));
   /** A scope chip taken off; none named, every document. */
   const removeScope = (doc: string | null) => { void setScope(doc ? withoutDocument(kept?.scope ?? null, doc) : null).catch(() => {}); };
   const shownWorkspace = (ws: string) => workspaces.data?.items?.find((i) => i.id === ws)?.name ?? ws;

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Answer, Schemas } from '../../api/client';
 import { keyWanted } from '../../lib/key';
 import { keys } from '../../lib/queries';
+import type { PeriodAsked } from './period';
 
 export type Found = Schemas['Found'];
 export type Thread = Schemas['Thread'];
@@ -39,7 +40,7 @@ export type Stage = 'searching' | 'answering' | 'checking' | 'stopped' | 'failed
 export interface Live { question: string; found?: Found; answer?: Answer; stage: Stage; error?: string; after: number; exclude?: string[] }
 
 /** What a turn asks: `exclude` leaves those documents out of this turn alone. */
-export interface Asked { question: string; documents?: number; stamp?: string | null; exclude?: string[] }
+export interface Asked { question: string; documents?: number; stamp?: string | null; exclude?: string[]; period?: PeriodAsked }
 
 /** A write to the turn shown; the hook drops it once this turn is not the one shown. */
 export type Put = (update: (now: Live | null) => Live | null) => void;
@@ -47,7 +48,7 @@ export type Put = (update: (now: Live | null) => Live | null) => void;
 /** One turn asked to its end -- or until `control` stops it -- every stage written through `put`.
  * Whichever way it ends, the thread is asked again: the server keeps a stopped turn too. */
 export async function streamTurn(client: QueryClient, threadId: string, control: AbortController, asked: Asked, put: Put) {
-  const { question, documents, stamp, exclude } = asked;
+  const { question, documents, stamp, exclude, period } = asked;
   const after = client.getQueryData<Thread>(keys.thread(threadId))?.turns?.length ?? 0;
   const change = (next: Partial<Live>) => put((now) => ({ ...(now ?? { question, stage: 'searching', after, exclude }), ...next }));
   put(() => ({ question, stage: 'searching', after, exclude }));
@@ -56,7 +57,7 @@ export async function streamTurn(client: QueryClient, threadId: string, control:
     const response = await fetch(`/v1/threads/${encodeURIComponent(threadId)}/turns`, {
       method: 'POST', signal: control.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ question, documents, stamp, exclude }),
+      body: JSON.stringify({ question, documents, stamp, exclude, ...period }),
     });
     if (!response.ok || !response.body) {
       if (response.status === 401) keyWanted();

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
@@ -384,7 +385,9 @@ class _ShortIdFigure(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     figure: str = Field(min_length=1, max_length=200)
-    parts: list[str] = Field(max_length=50)
+    # No count limit: the schema sent cannot say one, so a limit here only turns a busy chart
+    # into a malformed answer. Its page's units bound it.
+    parts: list[str]
 
 
 def _figure_groups(
@@ -845,7 +848,9 @@ class ChatCompletionsVLMAdapter:
                     raise RuntimeError(
                         f"the endpoint did not answer after {turned_away + 1} attempts: {error}"
                     ) from error
-                self._wait(TRANSIENT_RETRY_DELAYS[turned_away])
+                # Each wait drawn within a fifth of its delay: calls turned away together
+                # do not all ask again in the same instant.
+                self._wait(TRANSIENT_RETRY_DELAYS[turned_away] * random.uniform(0.8, 1.2))
                 turned_away += 1
                 continue
             except Refused as error:  # turned down for what it shows: the same again

@@ -5,6 +5,8 @@ the layers under it."""
 from __future__ import annotations
 
 import hashlib
+import itertools
+import logging
 import os
 import shutil
 import tempfile
@@ -26,9 +28,8 @@ from graphme.adapters.sources.box import BoxSource
 from graphme.adapters.sources.box import web_url as box_web_url
 from graphme.adapters.sources.box_account import ACCOUNT as BOX_ACCOUNT
 from graphme.adapters.sources.box_account import BoxAccount
-from graphme.adapters.sources.google_sign_in import GoogleSignIn
-from graphme.adapters.sources.microsoft_sign_in import MicrosoftSignIn
 from graphme.adapters.sources.sign_in import Client
+from graphme.adapters.sources.thunderbird_install import ThunderbirdApp
 from graphme.application.embedded_documents import safe_name
 from graphme.application.ingest import SUFFIX_FORMATS
 from graphme.config import Settings
@@ -95,12 +96,15 @@ class DemoBase:
         self.putting: set[str] = set()
         """The running build's documents not in the space yet: one read and not put yet is
         waiting to be put, not left out."""
-        # One browser drawing at a time; the model calls are what run side by side.
-        self.drawing = threading.Lock()
-        self.vlm_slots = threading.Semaphore(state.VLM_CALLS_AT_ONCE)
+        self.drawing = threading.BoundedSemaphore(state.RENDERS_AT_ONCE)
+        self.vlm_slots = state.OrderedSlots(state.VLM_CALLS_AT_ONCE)
+        self.let_in = itertools.count()
+        """Numbers each reading as it starts: its calls' turn for `vlm_slots`."""
         self.opening = threading.Lock()
-        # One pool of connections to the endpoint for every reading, not a new one per page.
-        self.client = httpx.Client(timeout=600.0)
+        # One pool of connections to the endpoint for every reading, not a new one per page:
+        # every call at once keeps its connection; the cap stays httpx's own.
+        self.client = httpx.Client(timeout=600.0, limits=httpx.Limits(
+            max_connections=100, max_keepalive_connections=state.VLM_CALLS_AT_ONCE))
         # Every image and every poll looks a document up here: every document a folder brought.
         self.catalog: dict[str, str] = {}
         self.open_file: Callable[[Path], None] = processes.open_file
@@ -129,8 +133,7 @@ class DemoBase:
         recorded about it."""
         self.sources.add(BOX_SCHEME, state._Lazy(self._box_source, box_web_url))
         self._box: tuple[Client, BoxAccount] | None = None
-        self._google: GoogleSignIn | None = None
-        self._microsoft: MicrosoftSignIn | None = None
+        self._thunderbird_app: ThunderbirdApp | None = None
         """Where originals are read from: this machine, and a connected cloud drive."""
         if root is not None:
             state._forget_kept_pages(self.root)
@@ -186,28 +189,15 @@ class DemoBase:
     def mail_accounts(self) -> MailAccounts:
         spaces = self.workspace_registry()
         if self._mail is None:
-            self._mail = MailAccounts(spaces.home, spaces, google=self.google_sign_in(),
-                                      microsoft=self.microsoft_sign_in(), http=self.client)
+            self._mail = MailAccounts(spaces.home, spaces)
         return self._mail
 
-    def microsoft_sign_in(self) -> MicrosoftSignIn:
-        """Signing in to read Outlook mail, personal or work, through the project's Microsoft
-        app registration (or the one `GRAPHME_MICROSOFT_CLIENT_ID` names)."""
+    def thunderbird_app(self) -> ThunderbirdApp:
+        """Thunderbird on this machine: installed when the user asks, and opened."""
         with self.opening:
-            if self._microsoft is None:
-                self._microsoft = MicrosoftSignIn(self.settings.microsoft_client_id, self.client)
-            return self._microsoft
-
-    def google_sign_in(self) -> GoogleSignIn | None:
-        """Signing in to read Gmail, through the project's Google client; None in a build
-        without one."""
-        client_id, secret = self.settings.google_client_id, self.settings.google_client_secret
-        if not client_id:
-            return None
-        with self.opening:
-            if self._google is None:
-                self._google = GoogleSignIn(Client(id=client_id, secret=secret), self.client)
-            return self._google
+            if self._thunderbird_app is None:
+                self._thunderbird_app = ThunderbirdApp()
+            return self._thunderbird_app
 
     @property
     def mail_sync(self) -> MailSync:
@@ -223,6 +213,14 @@ class DemoBase:
         self._mail_thread = threading.Thread(
             target=self.mail_sync.run, args=(self._mail_stop,), daemon=True)
         self._mail_thread.start()
+        # New mail comes through Thunderbird: one closed fetches none, so it is started, out of
+        # sight, for an account set to read new mail.
+        if any(a.get("kind") == "thunderbird" and a.get("mode") != "manual"
+               for a in self.mail_accounts().listed()):
+            try:
+                self.thunderbird_app().keep_running()
+            except Exception:  # noqa: BLE001 -- the Mail page says it is closed
+                logging.getLogger(__name__).exception("Thunderbird was not started")
 
     def stop_mail_sync(self) -> None:
         self._mail_stop.set()

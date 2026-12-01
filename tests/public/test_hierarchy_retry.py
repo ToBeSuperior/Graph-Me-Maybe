@@ -7,9 +7,13 @@ import threading
 from io import BytesIO
 
 import httpx
+import pytest
 from PIL import Image
 
-from graphme.adapters.vision.chat_completions import ChatCompletionsVLMAdapter
+from graphme.adapters.vision.chat_completions import (
+    TRANSIENT_RETRY_DELAYS,
+    ChatCompletionsVLMAdapter,
+)
 from graphme.domain.enums import NodeType
 from graphme.domain.models import HierarchyScopeRequest, HierarchyUnit
 
@@ -134,3 +138,21 @@ def test_a_call_holds_its_slot_while_asked_and_not_while_waiting_to_ask_again() 
     adapter.resolve_hierarchy_scope(request=_request(image), image=image)
 
     assert held_while == ["asking", "waiting", "asking"]
+
+
+def test_calls_turned_away_together_do_not_all_ask_again_at_once() -> None:
+    # Every call a busy endpoint turned away waits; the same waits would send them all back in
+    # the same instant, into the same overload.
+    image = _page()
+    waits: list[float] = []
+    adapter = ChatCompletionsVLMAdapter(
+        base_url="http://127.0.0.1:8000/v1", model="vlm-test",
+        client=httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(503))),
+        wait=waits.append)
+    with pytest.raises(RuntimeError):
+        adapter.resolve_hierarchy_scope(request=_request(image), image=image)
+
+    assert len(waits) == len(TRANSIENT_RETRY_DELAYS)
+    assert waits != list(TRANSIENT_RETRY_DELAYS)
+    for waited, delay in zip(waits, TRANSIENT_RETRY_DELAYS, strict=True):
+        assert 0.8 * delay <= waited <= 1.2 * delay

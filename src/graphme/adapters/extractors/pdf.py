@@ -136,17 +136,52 @@ def _spaced(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
-def table_cells(page: pymupdf.Page, table: Any) -> list[list[str | None]]:
+@dataclass(frozen=True, eq=False)
+class _FoundTable:
+    """A found table as the extractor reads it: its box and its grid. The finder's own table
+    holds every glyph of its page, and a document's tables are all held until its last page
+    is read."""
+
+    bbox: tuple[float, float, float, float]
+    cells: tuple[Any, ...]
+    rows: tuple[tuple[Any, ...], ...]
+
+    @classmethod
+    def of(cls, table: Any) -> _FoundTable:
+        return cls(tuple(table.bbox), tuple(table.cells),
+                   tuple(tuple(row.cells) for row in table.rows))
+
+
+def table_cells(page: pymupdf.Page, table: _FoundTable) -> list[list[str | None]]:
     """A found table's cells, row by row, each read the way the page's text is (`page_text`):
     the table finder's own extraction ran a Korean cell's words together where the page only
-    moved the pen between them. A cell another one spans over is None, as the finder has it."""
-    rows = [[None if cell is None else pymupdf.Rect(cell) for cell in row.cells]  # type: ignore[no-untyped-call]
+    moved the pen between them. A cell a cell from a row above spans down over holds that
+    one's words: a row label drawn down two rows named only the first, and the second row's
+    values read as nobody's. A cell spanned from its own row stays None, as the finder has it:
+    a heading said again across a statement's years pushed its figures out of the passage.
+    Where no cell is drawn over it, it is None."""
+    rows = [[None if cell is None else pymupdf.Rect(cell) for cell in row]  # type: ignore[no-untyped-call]
             for row in table.rows]
     # The table's glyphs read once, each cell taking those lying inside it: a page read for
     # every cell made a page of a long table cost seconds, all of it holding the interpreter lock.
     glyphs = _glyphs(page, clip=table.bbox)
-    return [[None if cell is None else _text_of(_within(glyphs, cell)) for cell in row]
-            for row in rows]
+    texts = [[None if cell is None else _text_of(_within(glyphs, cell)) for cell in row]
+             for row in rows]
+    drawn = [(cell, text) for row, said in zip(rows, texts, strict=True)
+             for cell, text in zip(row, said, strict=True) if cell is not None]
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            if cell is not None:
+                continue
+            across = [each for each in row if each is not None]
+            down = [each for other in rows if c < len(other) and (each := other[c]) is not None]
+            if not across or not down:
+                continue
+            x, y = (down[0].x0 + down[0].x1) / 2, (across[0].y0 + across[0].y1) / 2
+            texts[r][c] = next((text for box, text in drawn
+                                if box.x0 <= x <= box.x1 and box.y0 <= y <= box.y1
+                                and box.y0 < across[0].y0 - 1), None)  # from a row above
+    return texts
 
 
 def _within(raw: dict[str, Any], area: Any) -> dict[str, Any]:
@@ -905,7 +940,7 @@ class PDFExtractor:
             if self._is_highlight(page, table):
                 continue  # its words stay in the paragraph they are part of
             if not self._is_layout_frame(table, page_width, page_height):
-                found.append(table)
+                found.append(_FoundTable.of(table))
                 continue
             found.extend(self._opened(page, table, page_width, page_height, depth))
         return found

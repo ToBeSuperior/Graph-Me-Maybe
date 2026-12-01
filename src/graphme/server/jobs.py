@@ -93,9 +93,14 @@ class Session:
     errors: dict[int, str] = field(default_factory=dict)
     waiting: Future[None] | None = None
     """Its reading, queued for a reader: cancelled outright while it has not started."""
+    let_in: int = 0
+    """When its reading started, among every reading: its model calls' turn for a slot."""
     stop: threading.Event | None = None
     """The build reading it, stopped: checked between its steps, so a cancel spends no more
     model calls on it than the step under way. None when no build is reading it."""
+    held: Future[bool] | None = None
+    """The graph space's say on it, while the space opens: drawn meanwhile, it makes no model
+    call until told -- True, read it; False, the space holds it already. None: not held."""
     placed: tuple[ExtractedDocument, Placed] | None = None
     """Where each node is drawn (`placed_units`), with the graph it was measured on: measured
     again only once the graph has changed."""

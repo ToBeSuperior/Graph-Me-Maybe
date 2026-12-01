@@ -28,6 +28,9 @@ SOURCE = GraphSource(id="d:0", score=0.9, document_id="d", file="memo.docx",
 class StagedRag:
     """Finds one passage and answers from it, saying the answer before its claims are checked
     (`shown`), as the real GraphRAG's `written` does."""
+    def question_period(self, question: str, history: Any = ()) -> Any:
+        return None  # the split names no period
+
     text_only = False
 
     def __init__(self) -> None:

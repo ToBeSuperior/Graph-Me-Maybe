@@ -24,6 +24,8 @@ stopped: list[Path] = []
 
 class _Rag:
     """Passages embedded with another search model: the hybrid search refuses, text alone finds."""
+    def question_period(self, question: str, history: Any = ()) -> Any:
+        return None  # the split names no period
 
     def __init__(self) -> None:
         self.text_only = False

@@ -7,6 +7,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,6 +39,10 @@ from graphme.server.jobs import (
     _mark_failed,
 )
 from graphme.server.space_jobs import SpaceJobs
+
+
+class _Held(Exception):
+    """The graph space holds a document drawn while it opened: it is not read."""
 
 
 class Reading(SpaceJobs):
@@ -122,8 +127,10 @@ class Reading(SpaceJobs):
                 )
             return self.sessions[doc]
 
-    def start(self, doc: str, stop: threading.Event | None = None) -> Session:
-        """Read a document, for the build `stop` stops, if any."""
+    def start(self, doc: str, stop: threading.Event | None = None,
+              held: Future[bool] | None = None) -> Session:
+        """Read a document, for the build `stop` stops, if any; drawn, then `held` (if any)
+        before its first model call."""
         session = self.session(doc)
         with session.lock:
             # A document only drawn for the corpus view has not been read yet.
@@ -134,6 +141,8 @@ class Reading(SpaceJobs):
                     session.stop = stop
                 return session
             session.state, session.error, session.stop = "rendering", None, stop
+            session.held = held
+            session.let_in = next(self.let_in)
             session.kept = None  # read now: the reading is what is shown, not the space's
             session.waiting = self.readers.submit(self._run, session)
         return session
@@ -145,7 +154,8 @@ class Reading(SpaceJobs):
                 # A message has no pages and no mail body goes to a model: extracted, nothing more.
                 self._steps(session, self._extract_message)
             else:
-                self._steps(session, self._prepare, self._read, self._enrich, self._drawn)
+                self._steps(session, self._prepare, self._let_through, self._read, self._enrich,
+                            self._drawn)
         finally:
             session.ended_at = time.monotonic()
         self._lighten(session)
@@ -175,6 +185,8 @@ class Reading(SpaceJobs):
             session.state = "done"
         except Cancelled:
             session.state, session.error = "cancelled", CANCELLED
+        except _Held:  # only drawn: shown, never read
+            session.state = "rendered"
         except Undrawn:  # the renderer failed, not the file
             traceback.print_exc(file=sys.stderr)
             session.state, session.error = "error", PROTECTED if state._sealed(session) else UNDRAWN
@@ -187,13 +199,27 @@ class Reading(SpaceJobs):
             traceback.print_exc(file=sys.stderr)
             session.state, session.error = "error", PROTECTED if state._sealed(session) else UNREAD
 
+    @staticmethod
+    def _let_through(session: Session) -> None:
+        """Held, drawn, until the graph space says whether it holds the document already; a
+        cancel meanwhile stops it at once."""
+        while session.held is not None:
+            try:
+                if session.held.result(timeout=0.2):
+                    return
+                raise _Held
+            except TimeoutError:
+                if session.stop is not None and session.stop.is_set():
+                    raise Cancelled from None
+
     def _builder(self, session: Session) -> DocumentGraphBuilder:
         """The same graph builder the corpus build uses, over this document's
         pages as they were drawn once, under the slots every document shares."""
         return state.create_graph_builder(
             self.settings,
             renderer=state._Replay(session.pages),
-            vision=state.create_vision(self.settings, self.client, limiter=self.vlm_slots),
+            vision=state.create_vision(self.settings, self.client,
+                                       limiter=self.vlm_slots.lane(session.let_in)),
             assets=session.store,
             workers=state.VLM_CALLS_AT_ONCE,
             progress=session.progress,

@@ -44,7 +44,8 @@ def question_of(thread: Thread, body: TurnRequest) -> Question:
     in its workspace."""
     return Question(
         question=body.question, documents=body.documents, workspace=thread.workspace,
-        only=thread.scope, exclude=body.exclude,
+        only=thread.scope, exclude=body.exclude, since=body.since, until=body.until,
+        read_period=body.read_period,
         history=[Turn(question=t.question, answer=t.answer.answer)
                  for t in thread.turns if t.answer is not None])
 

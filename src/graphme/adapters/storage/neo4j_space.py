@@ -77,6 +77,9 @@ def checked_name(name: str) -> str:
     return name
 
 
+REPLIES_TO = "REPLIES_TO"
+"""A mail to the message it answers: a conversation, joined in the graph."""
+
 class PasswordWanted(RuntimeError):
     """The Neo4j at the address asks for a password this one is not, or is given wrong."""
 
@@ -520,6 +523,31 @@ class Neo4jGraphSpace:
         with self.driver.session() as session:
             session.execute_write(write)
 
+    def link_replies(self) -> None:
+        """Each mail joined to the message it answers (`REPLIES_TO`): by its In-Reply-To, else
+        the last id its References name -- how mail programs make a conversation. Every pair
+        held is made once; a document put again lost its edges and gets them back here."""
+        # ponytail: matches every mail to every message id; an index on the id when
+        # mailboxes reach hundreds of thousands.
+        self._query(
+            f"""
+            MATCH (r:Document)
+            WHERE r.meta_mail_message_id IS NOT NULL
+            WITH r, coalesce(r.meta_mail_in_reply_to,
+                             last(coalesce(r.meta_mail_references, []))) AS answers
+            WHERE answers IS NOT NULL
+            MATCH (o:Document) WHERE o.meta_mail_message_id = answers AND o <> r
+            MERGE (r)-[:{REPLIES_TO}]->(o)
+            """)
+
+    def documents_between(self, start: float, end: float) -> set[str]:
+        """The documents dated from `start` up to `end` (seconds since the epoch): a file by
+        when it was last changed, a mail by when it was sent (`MailStore`)."""
+        found, _, _ = self._query(
+            "MATCH (d:Document) WHERE d.modified_at >= $start AND d.modified_at < $end "
+            "RETURN d.id AS id", start=start, end=end)
+        return {str(row["id"]) for row in found}
+
     def document_map(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Which documents there are, how many others each names, and how they are tied:
         one entry per citing document and the document it names, with how many mentions."""
@@ -531,7 +559,14 @@ class Neo4jGraphSpace:
             OPTIONAL MATCH (e:DocNode:ExternalDocument {document_id: d.id})
             RETURN d.id AS id, d.label AS label, d.title AS title, count(e) AS mentions,
                    d.source_path AS source_path, d.modified_at AS modified_at,
-                   d.content_hash AS content_hash, d.meta_web_url AS web_url
+                   d.content_hash AS content_hash, d.meta_web_url AS web_url,
+                   COLLECT { MATCH (d)-[:REPLIES_TO]->(o:Document) RETURN o.id }[0]
+                     AS replies_to,
+                   // the first message to carry it: an attachment shows under its mail
+                   COLLECT { MATCH (x:ExternalDocument)-[:SAME_AS]->(d)
+                             MATCH (m:Document {id: x.document_id})
+                             WHERE m.meta_mail_message_id IS NOT NULL
+                             RETURN m.id ORDER BY m.meta_mail_sent_at }[0] AS attached_to
             ORDER BY label
             """
         )

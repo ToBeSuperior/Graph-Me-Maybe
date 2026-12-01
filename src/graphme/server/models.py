@@ -42,6 +42,10 @@ class LibraryItem(_Model):
     """Where its original opens in a browser: a cloud drive's page; none for a local file."""
     versions: list[VersionOf] = Field(default_factory=list)
     """Its family's other documents: a family is one row, its latest file's."""
+    thread: str | None = None
+    """A message's conversation: the id of its first message. None outside one."""
+    attached_to: str | None = None
+    """The mail that carried it, when it came as an attachment."""
 
 
 class Library(_Model):
@@ -282,6 +286,15 @@ class Question(_Model):
     exclude: list[str] | None = None
     """Document ids left out of this question: none of their passages is found and none is
     brought as a linked document."""
+    since: date | None = None
+    """Only documents dated this day or later (a mail by when it was sent, a file by when it
+    was last changed). With `until`, a period chosen on the page; it outranks one the question
+    names."""
+    until: date | None = None
+    """Only documents dated this day or earlier."""
+    read_period: bool = True
+    """Whether a period the question names ("지난달", "최근 3개월") keeps the search to it;
+    false asks every document, as when the page's "all dates" is chosen."""
 
     @model_validator(mode="before")
     @classmethod
@@ -363,6 +376,16 @@ class Source(_Model):
     read it alone."""
 
 
+class Period(_Model):
+    """The days a question was kept to."""
+    since: date | None = None
+    until: date | None = None
+    said: str | None = None
+    """The question's words read as the period; None when it was chosen on the page."""
+    kept: bool = True
+    """False when no document is dated then: every document was searched instead."""
+
+
 class Found(_Model):
     sources: list[Source]
     queries: list[str] = Field(default_factory=list)
@@ -370,6 +393,8 @@ class Found(_Model):
     text_only: bool = False
     """Searched by words alone: the workspace's passages were embedded with another search
     model, and it is not the one open."""
+    period: Period | None = None
+    """The days the question was kept to; None when it was not kept to any."""
 
 
 class Claim(_Model):
@@ -390,6 +415,8 @@ class Answer(_Model):
     claims: list[Claim] = Field(default_factory=list)
     checked: bool = False
     """Whether the claims were checked against the passages; false when off or failed."""
+    period: Period | None = None
+    """The days the question was kept to, as `Found.period`."""
 
 
 class Checked(_Model):
@@ -460,6 +487,11 @@ class TurnRequest(_Model):
     """The fingerprint of the graph the client sees, kept with the turn."""
     exclude: list[str] | None = None
     """Document ids left out of this turn alone; the thread's scope is not changed."""
+    since: date | None = None
+    """The period this turn is kept to, as `Question.since`."""
+    until: date | None = None
+    read_period: bool = True
+    """As `Question.read_period`."""
 
 
 # Export -------------------------------------------------------------------------------------
@@ -686,31 +718,63 @@ class McpSwitch(_Model):
     """Whether a client may change things (delete, reset, settings), not only read."""
 
 
-class MailConnect(_Model):
-    host: str
-    port: int = 993
+class ThunderbirdAccount(_Model):
+    directory: str
+    """Where Thunderbird keeps the account's mail on this machine."""
     address: str
-    password: str
-    """Passed to the mail server and kept in the credential store; never answered."""
+    connected: bool
+
+
+class ThunderbirdAppState(_Model):
+    installed: bool
+    installing: bool
+    error: str | None = None
+    """Why the last install failed; cleared when it is asked again."""
+    running: bool = False
+    """Whether Thunderbird is running: closed, it fetches no new mail."""
+
+
+class LoginItem(_Model):
+    enabled: bool
+    """Graph-Me-Maybe starts when the user logs in, and with it Thunderbird for new mail."""
+    supported: bool = True
+    """Start at login is set on macOS and Windows only."""
+
+
+class LoginItemChange(_Model):
+    enabled: bool
+
+
+class ThunderbirdInstall(_Model):
+    language: Literal["ko", "en"] = "en"
+    """The language of the Thunderbird installed: the page's own."""
+
+
+class ThunderbirdConnect(_Model):
+    directory: str
+    """One of `GET /v1/mail/thunderbird`'s; no other folder is taken."""
 
 
 class MailCountState(_Model):
     messages: int
     attachments: int
     attachment_bytes: int | None = None
-    """None where the service tells no size without fetching each message (Gmail)."""
+    """None when the mailbox did not tell."""
     oldest: date | None = None
 
 
 class MailAccount(_Model):
     id: str
-    kind: Literal["imap", "gmail", "outlook"] = "imap"
+    kind: Literal["imap", "gmail", "outlook", "thunderbird"] = "imap"
+    """Thunderbird is the one way mail is connected; the others are accounts kept from before
+    it, read as `error` until connected again through Thunderbird."""
     host: str
     port: int
     address: str
     workspace: str
     """The workspace the account is read into: its own."""
-    state: Literal["counting", "counted", "reading", "current", "error"]
+    state: Literal["waiting", "counting", "counted", "reading", "current", "error"]
+    """`waiting` while Thunderbird is still downloading the mailbox: it is counted after."""
     counting: int | None = None
     """While `counting`: how many messages are counted so far."""
     count: MailCountState | None = None
@@ -718,7 +782,7 @@ class MailAccount(_Model):
     """Mail older than this is not read yet; None, all of it is."""
     last_checked: str | None = None
     error: str | None = None
-    """What the mail server said when it refused."""
+    """Why the last count or read failed."""
     waiting: int = 0
     """Messages read in but not yet in the graph: its workspace is closed, or a build runs.
     They go in when the workspace is opened."""

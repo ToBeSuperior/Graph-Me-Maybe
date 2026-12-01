@@ -1,9 +1,10 @@
 """New mail read as it arrives: the agent's pass over the connected accounts. Invented messages
-and addresses; the mailbox is a fake and the clock is a list the test moves."""
+and addresses in an invented Thunderbird profile; the clock is a list the test moves."""
 # ruff: noqa: F811 -- the fixtures are test_mail_accounts's and test_workspaces's, used by name
 from __future__ import annotations
 
 import hashlib
+import shutil
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -11,19 +12,22 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from graphme.adapters.sources.imap_mail import ImapMailbox, MailRefused
+from graphme.adapters.sources.mail_store import MailRefused
+from graphme.adapters.sources.thunderbird_mail import ThunderbirdMailbox
 from graphme.server.jobs import BUILDING, Busy, CorpusBuild
 from graphme.server.mail_sync import MailSync
 from graphme.server.state import Demo
 from graphme.server.workspaces import FIRST
 from tests.fakes.documents import named_document as _doc
-from tests.fakes.imap import FakeImap
 from tests.public.server.conftest import until
 from tests.public.server.test_mail_accounts import (  # noqa: F401
     ADDRESS,
-    CONNECT,
+    OTHER,
+    Box,
     _raw,
-    fake,
+    box,
+    boxes,
+    connect,
     mail,
 )
 from tests.public.server.test_workspaces import BASE, home, workspace_demo  # noqa: F401
@@ -32,21 +36,25 @@ from tests.public.server.test_workspaces import BASE, home, workspace_demo  # no
 def _connected(mail: TestClient, demo: Demo, address: str = ADDRESS, *,
                automatic: bool = True) -> dict[str, Any]:
     """An account connected and its whole mailbox read: the first-connect question answered.
-    `automatic`, it is set to fetch new mail by itself, as a new account is not."""
+    Not `automatic`, it is set to fetch only when asked; a new account fetches by itself."""
     demo._run = _read_as_their_files  # type: ignore[method-assign]
-    account = mail.post("/v1/mail/accounts", json={**CONNECT, "address": address}).json()
+    account = connect(mail, address).json()
     job = mail.post(f"/v1/mail/accounts/{account['id']}/read", json={"since": None}).json()
     assert until(lambda: mail.get(f"/v1/jobs/{job['id']}").json()["state"] == "done")
     # The build the read handed its messages to can still be ending: a fetch waits for none.
     assert until(lambda: demo.build.state not in BUILDING), demo.build
-    if automatic:
-        chosen = mail.put(f"/v1/watch/mail/{account['id']}", json={"mode": "on_change"})
+    if not automatic:
+        chosen = mail.put(f"/v1/watch/mail/{account['id']}", json={"mode": "manual"})
         assert chosen.status_code == 200, chosen.text
     return account
 
 
 def _built(demo: Demo, before: str) -> bool:
     return demo.build.id != before and demo.build.state == "done"
+
+
+def _stored(demo: Demo, account: str) -> list[Path]:
+    return list(demo.mail_accounts().messages(account).glob("*.eml"))
 
 
 def _held(demo: Demo, account: str) -> dict[str, Any]:
@@ -64,11 +72,11 @@ def _read_as_their_files(session: Any) -> None:
 
 
 def test_new_mail_is_built_into_the_open_mail_workspace(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo
+    mail: TestClient, box: Box, workspace_demo: Demo
 ) -> None:
     account = _connected(mail, workspace_demo)
     before = workspace_demo.build.id
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
+    box.add(_raw("later", date(2026, 4, 1)))
 
     workspace_demo.mail_sync.tick()
 
@@ -82,14 +90,14 @@ def test_new_mail_is_built_into_the_open_mail_workspace(
 
 
 def test_mail_for_a_closed_workspace_waits_until_it_opens(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo
+    mail: TestClient, box: Box, workspace_demo: Demo
 ) -> None:
     account = _connected(mail, workspace_demo)
     workspace_demo.switch_workspace(FIRST)
     # Opening a workspace embeds what it holds, behind: a pass meanwhile fetches nothing.
     assert until(lambda: workspace_demo.build.state not in BUILDING), workspace_demo.build
     before = workspace_demo.build.id
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
+    box.add(_raw("later", date(2026, 4, 1)))
 
     workspace_demo.mail_sync.tick()
 
@@ -102,7 +110,7 @@ def test_mail_for_a_closed_workspace_waits_until_it_opens(
 
 
 def test_a_deleted_message_leaves_the_graph_but_a_shared_attachment_stays(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo
+    mail: TestClient, box: Box, workspace_demo: Demo
 ) -> None:
     account = _connected(mail, workspace_demo)
     files = sorted(workspace_demo.mail_accounts().messages(account["id"]).glob("*.eml"))
@@ -114,7 +122,7 @@ def test_a_deleted_message_leaves_the_graph_but_a_shared_attachment_stays(
     space.paths |= {"m-old": str(old), "m-new": str(new)}
     carried = {"shared": {"m-old", "m-new"}, "alone": {"m-old"}}
     space.carriers = carried  # an attachment goes with the last message carrying it
-    fake.folders["INBOX"].messages.pop(1)  # the old message is deleted from the mailbox
+    box.remove("old")  # the old message is deleted from the mailbox
 
     workspace_demo.mail_sync.tick()
 
@@ -125,45 +133,43 @@ def test_a_deleted_message_leaves_the_graph_but_a_shared_attachment_stays(
 
 
 def test_an_unanswered_first_connect_is_not_read(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo
+    mail: TestClient, box: Box, workspace_demo: Demo
 ) -> None:
-    account = mail.post("/v1/mail/accounts", json=CONNECT).json()
+    account = connect(mail).json()
     assert until(lambda: _held(workspace_demo, account["id"])["state"] == "counted")
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
-    calls = len(fake.calls)
+    box.add(_raw("later", date(2026, 4, 1)))
 
     workspace_demo.mail_sync.tick()
 
-    assert len(fake.calls) == calls
+    assert _stored(workspace_demo, account["id"]) == []
     assert _held(workspace_demo, account["id"])["state"] == "counted"
 
 
 def test_a_mailbox_whose_count_failed_is_never_read(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
+    mail: TestClient, box: Box, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def outage(*_: object, **__: object) -> None:
         raise MailRefused("[UNAVAILABLE] invented outage")
 
     with monkeypatch.context() as patched:
-        patched.setattr(ImapMailbox, "count", outage)
-        account = mail.post("/v1/mail/accounts", json=CONNECT).json()
+        patched.setattr(ThunderbirdMailbox, "count", outage)
+        account = connect(mail).json()
         assert until(lambda: _held(workspace_demo, account["id"])["state"] == "error")
     assert "invented outage" in _held(workspace_demo, account["id"])["error"]
-    calls = len(fake.calls)
 
     workspace_demo.mail_sync.tick()
 
-    assert len(fake.calls) == calls
+    assert _stored(workspace_demo, account["id"]) == []
     assert _held(workspace_demo, account["id"])["count"] is None
 
 
 def test_one_failing_account_does_not_stop_the_others_and_backs_off(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo
+    mail: TestClient, boxes: dict[str, Box], workspace_demo: Demo
 ) -> None:
-    broken = _connected(mail, workspace_demo, "lee@invented.test")
+    broken = _connected(mail, workspace_demo, OTHER)
     working = _connected(mail, workspace_demo)
     accounts = workspace_demo.mail_accounts()
-    accounts._vault(broken["id"]).clear()  # type: ignore[attr-defined]
+    shutil.rmtree(boxes[OTHER].directory)  # Thunderbird no longer keeps it
     asked: list[str] = []
     real = accounts.sync
     monkey = pytest.MonkeyPatch()
@@ -194,7 +200,7 @@ def test_one_failing_account_does_not_stop_the_others_and_backs_off(
 
 
 def test_no_pass_while_a_build_runs(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
+    mail: TestClient, box: Box, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _connected(mail, workspace_demo)
     asked: list[str] = []
@@ -230,11 +236,11 @@ def _stub_builds(demo: Demo, monkeypatch: pytest.MonkeyPatch, *answers: Any) -> 
 
 
 def test_a_build_that_fails_is_tried_again_and_a_finished_one_is_not(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
+    mail: TestClient, box: Box, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     account = _connected(mail, workspace_demo)
     asked = _stub_builds(workspace_demo, monkeypatch, "error", "done")
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
+    box.add(_raw("later", date(2026, 4, 1)))
 
     workspace_demo.mail_sync.tick()
     assert len(asked) == 1 and len(_held(workspace_demo, account["id"])["pending"]) == 1
@@ -245,11 +251,11 @@ def test_a_build_that_fails_is_tried_again_and_a_finished_one_is_not(
 
 
 def test_a_build_started_by_someone_else_in_the_meantime_is_not_a_failure(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
+    mail: TestClient, box: Box, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     account = _connected(mail, workspace_demo)
     asked = _stub_builds(workspace_demo, monkeypatch, Busy, "done")
-    fake.add("INBOX", _raw("later"), day=date(2026, 4, 1))
+    box.add(_raw("later", date(2026, 4, 1)))
 
     workspace_demo.mail_sync.tick()
 
@@ -299,9 +305,9 @@ def test_the_agents_stop_reaches_a_sync_and_ends_the_loop(
 
 
 def test_mail_fetched_but_never_built_is_built_by_the_next_pass(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
+    mail: TestClient, box: Box, workspace_demo: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    account = mail.post("/v1/mail/accounts", json=CONNECT).json()
+    account = connect(mail).json()
     mail.put(f"/v1/watch/mail/{account['id']}", json={"mode": "on_change"})
 
     def cancelled(docs: list[str], put: bool, embed: bool) -> None:
@@ -327,14 +333,14 @@ def test_mail_fetched_but_never_built_is_built_by_the_next_pass(
 
 
 def test_a_message_deleted_before_a_read_leaves_the_graph(
-    mail: TestClient, fake: FakeImap, workspace_demo: Demo
+    mail: TestClient, box: Box, workspace_demo: Demo
 ) -> None:
     account = _connected(mail, workspace_demo)
     files = sorted(workspace_demo.mail_accounts().messages(account["id"]).glob("*.eml"))
     old = next(f for f in files if b"<old@" in f.read_bytes())
     space = workspace_demo.graph.graph_space()
     [read] = space.read_from(str(old))
-    fake.folders["INBOX"].messages.pop(1)  # deleted from the mailbox, then read earlier mail
+    box.remove("old")  # deleted from the mailbox, then read earlier mail
 
     job = mail.post(f"/v1/mail/accounts/{account['id']}/read", json={"since": None}).json()
     assert until(lambda: mail.get(f"/v1/jobs/{job['id']}").json()["state"] == "done")

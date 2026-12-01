@@ -140,3 +140,90 @@ def test_a_document_let_in_is_never_looked_for_before_its_reading_exists(
 
     assert until(lambda: build.state in ("done", "error"), 10), build
     assert build.state == "done", build.error
+
+
+def _opening_held(demo: Demo, space: FakeSpace, monkeypatch: pytest.MonkeyPatch,
+                  fails: bool = False) -> tuple[threading.Event, list[str], list[str]]:
+    """The graph space opening until the event is set; each document drawn (no model) and
+    read (one vision call) said in the lists returned."""
+    opens = threading.Event()
+    drawn: list[str] = []
+    asked: list[str] = []
+
+    def graph_space() -> Any:
+        opens.wait()
+        if fails:
+            raise RuntimeError("Neo4j did not start")
+        demo.graph._space = space  # type: ignore[assignment]
+        return space
+
+    demo.graph._space = None
+    monkeypatch.setattr(demo.graph, "graph_space", graph_space)
+    monkeypatch.setattr(state, "online_only", lambda path: False)
+    monkeypatch.setattr(state, "embedded_in", lambda path: [])
+
+    def prepare(session: Any) -> None:
+        session.extracted = named_document(session.source.stem, session.source.name)
+        drawn.append(session.source.stem)
+
+    demo._prepare = prepare  # type: ignore[method-assign]
+    demo._read = lambda session: asked.append(session.source.stem)  # type: ignore[method-assign]
+    demo._enrich = lambda session: None  # type: ignore[method-assign]
+    demo._drawn = lambda session: None  # type: ignore[method-assign]
+    demo.readers = ThreadPoolExecutor(max_workers=2)
+    return opens, drawn, asked
+
+
+def _two_files(demo: Demo) -> list[Path]:
+    files = []
+    for name in ("a", "b"):
+        path = demo.root / "drive" / f"{name}.pdf"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(f"%PDF-1.4 invented {name}".encode())
+        files.append(path)
+    return files
+
+
+def test_documents_are_drawn_while_the_graph_opens_and_read_once_it_says(
+    demo: Demo, space: FakeSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opens, drawn, asked = _opening_held(demo, space, monkeypatch)
+    files = _two_files(demo)
+    held = state.content_hash(files[1])
+    assert held is not None
+    space.hashes.add(held)  # b is in the graph already
+
+    build = demo.build_corpus([demo.open_path(str(f)) for f in files], "test")
+
+    assert until(lambda: sorted(drawn) == ["a", "b"])
+    time.sleep(0.3)
+    assert asked == []  # no model call before the graph says what it holds
+    opens.set()
+    assert until(lambda: build.state == "done", 10), build
+    assert asked == ["a"] and build.known == 1 and len(space.put) == 1
+
+
+def test_a_cancel_while_the_graph_opens_lets_every_held_reading_go(
+    demo: Demo, space: FakeSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opens, drawn, asked = _opening_held(demo, space, monkeypatch)
+    docs = [demo.open_path(str(f)) for f in _two_files(demo)]
+    build = demo.build_corpus(docs, "test")
+    assert until(lambda: len(drawn) == 2)
+
+    demo.cancel_build()
+
+    assert until(lambda: all(demo.sessions[d].state == "cancelled" for d in docs))
+    opens.set()
+    assert until(lambda: build.state == "cancelled", 10), build
+    assert asked == []
+
+
+def test_a_graph_that_fails_to_open_fails_the_build_without_a_hang(
+    demo: Demo, space: FakeSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opens, drawn, _ = _opening_held(demo, space, monkeypatch, fails=True)
+    build = demo.build_corpus([demo.open_path(str(f)) for f in _two_files(demo)], "test")
+    assert until(lambda: len(drawn) == 2)
+    opens.set()
+    assert until(lambda: build.state == "error", 10), build

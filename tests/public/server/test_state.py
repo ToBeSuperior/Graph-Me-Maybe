@@ -1,6 +1,7 @@
 """The server's state, without HTTP: reading, building, cancelling, and what it refuses."""
 from __future__ import annotations
 
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -611,7 +612,7 @@ def test_a_document_may_take_every_call_in_flight_however_many_are_read_beside_i
         state, "create_graph_builder", lambda *_, workers, **__: asked.append(workers)
     )
     monkeypatch.setattr(state, "create_vision", lambda *_, **__: None)
-    demo._builder(SimpleNamespace(pages=(), store=None, progress=None))  # type: ignore[arg-type]
+    demo._builder(SimpleNamespace(pages=(), store=None, progress=None, let_in=0))  # type: ignore[arg-type]
 
     assert asked == [state.VLM_CALLS_AT_ONCE]
 
@@ -686,3 +687,27 @@ def test_copies_in_one_build_are_read_one_after_the_other(demo: Demo, tmp_path: 
     offers = [step for step, name in said if name.startswith("offer")]
     assert offers in (["start", "end", "start", "end"], ["start", "end"]), said
     assert said.index(("start", "terms.pdf")) < said.index(("end", "offer.pdf"))  # others go on
+
+
+def test_a_carried_file_is_dated_as_the_file_that_carries_it(
+    demo: Demo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mail's attachment is dated when the mail was sent, not when it was unpacked: a
+    question kept to a period finds it beside its mail."""
+    monkeypatch.setattr(state, "embedded_in", lambda path: [
+        SimpleNamespace(name="quote.docx", content=b"invented quote")]
+        if path.name == "mail.eml" else [])
+
+    def run(session: Any) -> None:
+        read_as("a" if session.source.name == "mail.eml" else "b", session.source.name)(session)
+
+    demo._run = run  # type: ignore[method-assign]
+    carrier = tmp_path / "mail.eml"
+    carrier.write_bytes(b"Subject: invented\r\n\r\nQuote attached.\r\n")
+    sent = 1_646_353_800.0  # 2022-03-04
+    os.utime(carrier, (sent, sent))
+    build = demo.build_corpus([demo.open_path(str(carrier))], "test")
+
+    assert until(lambda: build.state == "done"), build
+    [quote] = [p for p in demo.catalog.values() if p.endswith("quote.docx")]
+    assert os.stat(quote).st_mtime == sent

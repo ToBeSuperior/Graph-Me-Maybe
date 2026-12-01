@@ -1,30 +1,19 @@
-// Mail as a source: an account is connected with its server and app password (IMAP) and counted;
+// Mail as a source: an account Thunderbird keeps is connected (`ThunderbirdConnect`) and counted;
 // a small mailbox is read at once, a large one asked about -- read all, or only the last months --
 // before one message is read (`read_if_small` on the server).
-// Each account is read into a workspace of its own. The password goes in the request and nowhere
-// else: the page keeps it only while it is typed, and the server never answers it.
+// Each account is read into a workspace of its own. Thunderbird is the one way a mailbox is
+// connected here: it signs in to Gmail, Outlook or any other service itself.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { api, call, errorText } from '../../api/client';
 import type { components } from '../../api/schema';
 import { Button, Input, Spinner } from '../../components/ui';
-import { useT } from '../../lib/i18n';
+import { useLang, useT } from '../../lib/i18n';
 import { keys } from '../../lib/queries';
 import { PageHeader } from './ManageLayout';
 
 type Account = components['schemas']['MailAccount'];
 
-// The same servers as `IMAP_PRESETS` (adapters/sources/imap_mail.py); the server exposes no route
-// for them. DaouOffice and Hiworks take the company's own host, so they offer none.
-const PRESETS: { id: string; name: string; host: string }[] = [
-  { id: 'naverworks', name: 'NAVER WORKS', host: 'imap.worksmobile.com' },
-  { id: 'naver', name: 'Naver', host: 'imap.naver.com' },
-  { id: 'daum', name: 'Daum', host: 'imap.daum.net' },
-  { id: 'zoho', name: 'Zoho', host: 'imap.zoho.com' },
-  { id: 'gmail', name: 'Gmail', host: 'imap.gmail.com' },
-  { id: 'daou', name: 'DaouOffice', host: '' },
-  { id: 'hiworks', name: 'Hiworks', host: '' },
-];
 
 const size = (bytes: number) => bytes >= 1e9 ? `${Math.round(bytes / 1e8) / 10} GB`
   : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.round(bytes / 1e3)} KB`;
@@ -37,102 +26,107 @@ function monthsAgo(months: number, now = new Date()) {
 
 export function MailPage() {
   const t = useT();
-  // The Google sign-in's address while the browser signs in: its account lands on the server.
-  const [signing, setSigning] = useState<{ url: string; had: number } | null>(null);
   const accounts = useQuery({ queryKey: keys.mail, queryFn: () => call(api.GET('/v1/mail/accounts')),
-    // Followed while an account is counted or read, and while a sign-in is under way.
-    refetchInterval: (q) => (q.state.data?.some((a) => a.state === 'reading' || a.state === 'counting')
-      || (signing && (q.state.data?.length ?? 0) <= signing.had) ? 2000 : false) });
+    // Followed while an account is counted or read.
+    refetchInterval: (q) => (q.state.data?.some((a) => a.state === 'reading' || a.state === 'counting' || a.state === 'waiting') ? 2000 : false) });
   return (
     <div>
       <PageHeader title={t('mailTitle')} description={t('mailBody')} />
       <div className="grid max-w-2xl gap-4 p-6 text-sm">
         {!accounts.data ? <Spinner /> : accounts.data.map((a) => <AccountCard key={a.id} account={a} />)}
         {accounts.data?.length === 0 && <p className="text-muted">{t('mailNone')}</p>}
-        <SignInConnect signing={signing && (accounts.data?.length ?? 0) <= signing.had ? signing.url : null}
-          onStarted={(url) => setSigning({ url, had: accounts.data?.length ?? 0 })} />
-        <p className="text-muted">{t('mailImapHow')}</p>
-        <ConnectForm />
+        {!!accounts.data?.length && <StartAtLogin />}
+        <ThunderbirdConnect connected={!!accounts.data?.some((a) => a.kind === 'thunderbird')} />
       </div>
     </div>
   );
 }
 
-/** Gmail by a Google sign-in, Outlook (personal or work) by a Microsoft one, in the browser: no
- * app password. The server opens the browser; the link is there when it could not. */
-function SignInConnect({ signing, onStarted }: { signing: string | null; onStarted: (url: string) => void }) {
+/** Asked once mail is connected: new mail keeps coming only while Graph-Me-Maybe runs (and starts
+ * Thunderbird), so starting it at login is offered -- once; "not now" is remembered here. */
+function StartAtLogin() {
   const t = useT();
-  const [said, setSaid] = useState<string | null>(null);
-  const start = async (path: '/v1/mail/google/connect' | '/v1/mail/microsoft/connect') => {
-    setSaid(null);
-    try {
-      onStarted((await call(api.POST(path))).url);
-    } catch (error) {
-      setSaid(errorText(error));
-    }
-  };
+  const client = useQueryClient();
+  const [dismissed, setDismissed] = useState(() => { try { return localStorage.getItem('loginAsked') === '1'; } catch { return false; } });
+  const item = useQuery({ queryKey: ['login-item'], queryFn: () => call(api.GET('/v1/login-item')) });
+  const change = useMutation({
+    mutationFn: (enabled: boolean) => call(api.PUT('/v1/login-item', { body: { enabled } })),
+    onSuccess: (said) => client.setQueryData(['login-item'], said),
+  });
+  const later = () => { try { localStorage.setItem('loginAsked', '1'); } catch { /* storage off */ } setDismissed(true); };
+  if (!item.data?.supported || item.data.enabled || dismissed) return null;
   return (
-    <section className="grid gap-2 rounded-xl border border-line bg-panel p-4" aria-label={t('mailSignIn')}>
-      <p className="text-muted">{t('mailGoogleHow')}</p>
+    <section className="grid gap-2 rounded-xl border border-accent/40 bg-accent-soft p-4" aria-label={t('loginAsk')}>
+      <p>{t('loginAsk')}</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => void start('/v1/mail/google/connect')}>{t('mailGoogle')}</Button>
-        <Button variant="primary" onClick={() => void start('/v1/mail/microsoft/connect')}>{t('mailMicrosoft')}</Button>
+        <Button variant="primary" size="sm" busy={change.isPending} onClick={() => change.mutate(true)}>{t('loginYes')}</Button>
+        <Button variant="ghost" size="sm" onClick={later}>{t('loginLater')}</Button>
       </div>
-      {signing && (
-        <p role="status" className="text-muted">{t('mailGoogleOpened')}{' '}
-          <a href={signing} target="_blank" rel="noreferrer" className="underline">{t('driveOpenLink')}</a></p>
-      )}
-      {said && <p role="alert" className="text-danger-fg">{said}</p>}
+      {change.error && <p role="alert" className="text-danger-fg">{errorText(change.error)}</p>}
     </section>
   );
 }
 
-function ConnectForm() {
+/** Thunderbird on this computer: installed from Mozilla when it is not here (asked first), opened
+ * so its own first run adds a mail account and signs in to it, and the accounts it keeps listed to
+ * connect -- with no sign-in here. While Thunderbird is open for a new account, the list is looked
+ * at again every few seconds, so the account shows as soon as Thunderbird has it. */
+function ThunderbirdConnect({ connected }: { connected: boolean }) {
   const t = useT();
+  const { lang } = useLang();
   const client = useQueryClient();
-  const [preset, setPreset] = useState(PRESETS[0].id);
-  const [host, setHost] = useState(PRESETS[0].host);
-  const [port, setPort] = useState('993');
-  const [address, setAddress] = useState('');
-  const [password, setPassword] = useState('');
+  const [opened, setOpened] = useState(false);
+  const app = useQuery({ queryKey: [...keys.mail, 'thunderbird-app'], queryFn: () => call(api.GET('/v1/mail/thunderbird/app')),
+    // Followed while it installs, and while a connected account's Thunderbird is closed.
+    refetchInterval: (q) => (q.state.data?.installing ? 2000 : connected && q.state.data?.installed && !q.state.data.running ? 5000 : false) });
+  const found = useQuery({ queryKey: [...keys.mail, 'thunderbird'], queryFn: () => call(api.GET('/v1/mail/thunderbird')),
+    refetchInterval: (q) => (opened && !q.state.data?.some((a) => !a.connected) ? 3000 : false) });
+  const done = () => Promise.all([client.invalidateQueries({ queryKey: keys.mail }), client.invalidateQueries({ queryKey: keys.workspaces })]);
+  const install = useMutation({ mutationFn: () => call(api.POST('/v1/mail/thunderbird/install', { body: { language: lang } })), onSuccess: done });
+  const open = useMutation({ mutationFn: () => call(api.POST('/v1/mail/thunderbird/open')),
+    onSuccess: (said) => { setOpened(true); client.setQueryData([...keys.mail, 'thunderbird-app'], said); } });
   const connect = useMutation({
-    mutationFn: () => call(api.POST('/v1/mail/accounts', { body: { host, port: Number(port), address, password } })),
-    onSuccess: async () => {
-      setPassword('');
-      await Promise.all([client.invalidateQueries({ queryKey: keys.mail }), client.invalidateQueries({ queryKey: keys.workspaces })]);
-    },
+    mutationFn: (directory: string) => call(api.POST('/v1/mail/thunderbird', { body: { directory } })),
+    onSuccess: done,
   });
-  const choose = (id: string) => {
-    setPreset(id);
-    setHost(PRESETS.find((p) => p.id === id)?.host ?? '');
-    setPort('993');
-  };
-  const submit = (event: FormEvent) => { event.preventDefault(); connect.mutate(); };
-  const fixed = !!PRESETS.find((p) => p.id === preset)?.host;
+  const state = app.data;
+  const error = state?.error ?? (install.error && errorText(install.error)) ?? (open.error && errorText(open.error))
+    ?? (connect.error && errorText(connect.error));
   return (
-    <form onSubmit={submit} className="grid gap-3 rounded-xl border border-line bg-panel p-4" aria-label={t('mailConnect')}>
-      <label className="grid gap-1">{t('mailPreset')}
-        <select value={preset} onChange={(e) => choose(e.target.value)}
-          className="h-8 rounded-md border border-line bg-panel px-2 text-sm text-fg">
-          {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          <option value="">{t('mailOther')}</option>
-        </select>
-      </label>
-      <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
-        <label className="grid gap-1">{t('mailHost')}
-          <Input value={host} onChange={(e) => setHost(e.target.value)} readOnly={fixed} required /></label>
-        <label className="grid gap-1">{t('mailPort')}
-          <Input type="number" value={port} onChange={(e) => setPort(e.target.value)} readOnly={fixed} required /></label>
-      </div>
-      <label className="grid gap-1">{t('mailAddress')}
-        <Input type="email" value={address} onChange={(e) => setAddress(e.target.value)} autoComplete="username" required /></label>
-      <label className="grid gap-1">{t('mailPassword')}
-        <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" required /></label>
-      <div className="flex items-center gap-3">
-        <Button type="submit" variant="primary" busy={connect.isPending}>{t('mailConnect')}</Button>
-        {connect.error && <p role="alert" className="text-danger-fg">{errorText(connect.error)}</p>}
-      </div>
-    </form>
+    <section className="grid gap-2 rounded-xl border border-line bg-panel p-4" aria-label={t('mailThunderbird')}>
+      <h2 className="font-semibold">{t('mailThunderbird')}</h2>
+      <p className="text-muted">{t('mailThunderbirdHow')}</p>
+      {connected && state?.installed && !state.running && (
+        <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/30 bg-warn/5 px-3 py-1.5">
+          {t('mailThunderbirdClosed')}
+          <Button size="sm" onClick={() => open.mutate()}>{t('mailThunderbirdStart')}</Button>
+        </p>
+      )}
+      {!state || !found.data ? <Spinner /> : !state.installed ? (
+        state.installing
+          ? <p role="status" className="flex items-center gap-2 text-muted"><Spinner className="size-3" />{t('mailThunderbirdInstalling')}</p>
+          : <div className="flex flex-wrap items-center gap-2">
+              <p className="text-muted">{t('mailThunderbirdAbsent')}</p>
+              <Button variant="primary" size="sm" onClick={() => install.mutate()}>{t('mailThunderbirdInstall')}</Button>
+            </div>
+      ) : (
+        <>
+          {found.data.map((a) => (
+            <div key={a.directory} className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{a.address}</span>
+              {a.connected ? <span className="text-muted">{t('mailThunderbirdConnected')}</span>
+                : <Button variant="primary" size="sm" busy={connect.isPending && connect.variables === a.directory}
+                    onClick={() => connect.mutate(a.directory)}>{t('mailConnect')}</Button>}
+            </div>
+          ))}
+          {opened && !found.data.some((a) => !a.connected)
+            ? <p role="status" className="flex items-center gap-2 text-muted"><Spinner className="size-3" />{t('mailThunderbirdWaiting')}</p>
+            : found.data.length === 0 && <p className="text-muted">{t('mailThunderbirdNone')}</p>}
+          <div><Button size="sm" onClick={() => open.mutate()}>{t('mailThunderbirdOpen')}</Button></div>
+        </>
+      )}
+      {error && <p role="alert" className="text-danger-fg">{error}</p>}
+    </section>
   );
 }
 
@@ -181,6 +175,7 @@ function AccountCard({ account }: { account: Account }) {
           </div>
         </>
       )}
+      {account.state === 'waiting' && <p role="status" className="flex items-center gap-2 text-muted"><Spinner className="size-3" />{t('mailWaitingThunderbird')}</p>}
       {account.state === 'counting' && <p role="status" className="flex items-center gap-2 text-muted"><Spinner className="size-3" />{t('mailCounting', (account.counting ?? 0).toLocaleString('en-US'))}</p>}
       {account.state === 'reading' && <p role="status" className="flex items-center gap-2 text-muted"><Spinner className="size-3" />{t('mailReading')}</p>}
       {account.state === 'current' && (

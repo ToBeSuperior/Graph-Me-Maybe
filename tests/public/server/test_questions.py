@@ -20,6 +20,9 @@ from graphme.server.state import Demo
 
 
 class FakeRag:
+    def question_period(self, question: str, history: Any = ()) -> Any:
+        return None  # the split names no period
+
     text_only = False
 
     def __init__(self, failure: Exception | None = None) -> None:

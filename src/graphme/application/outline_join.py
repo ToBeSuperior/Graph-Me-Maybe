@@ -36,10 +36,6 @@ from graphme.domain.models import (
     PageJoinRequest,
 )
 
-JOIN_READINGS = 2
-"""Readings of each page break. Where they differ a third is asked, and the answer most
-readings gave is kept."""
-
 MAX_HEADING_LINES = 2500
 """Past this many text units the headings are not asked: one call would be too large."""
 

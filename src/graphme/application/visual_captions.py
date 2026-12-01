@@ -1,4 +1,5 @@
-"""A caption for every table, chart and picture, written by the model that sees the page.
+"""A caption for every chart and picture, written by the model that sees the page -- and for a
+table only when it is mostly pictures (`TABLE_PICTURES`): a table is read from its own words.
 
 What a visual says is not in the file's text. A table's rows are values, a chart is a
 series nobody wrote out, a photograph is a part nobody named -- and a search over the
@@ -26,7 +27,7 @@ from graphme.application.page_units import (
     units_by_page,
 )
 from graphme.application.progress import Progress
-from graphme.application.visual_crops import VISUAL_TYPES, leads_a_figure
+from graphme.application.visual_crops import CONTAINER_TYPES, VISUAL_TYPES, leads_a_figure
 from graphme.domain.enums import EdgeType, EvidenceKind, NodeType
 from graphme.domain.ids import stable_id
 from graphme.domain.models import (
@@ -53,6 +54,10 @@ HEADING_LEVELS = 3
 """How far up the outline a caption is told about. The section a table sits in says what
 it is for; the whole path to the document says no more than the first few steps of it."""
 HEADING_CHARS = 120
+TABLE_PICTURES = 5
+"""The most pictures a table holds and is still read from its words alone. Its cells are read
+from the file and searched as they are, and a reader is shown the table itself: a caption
+said again what its words say. A table of more pictures than this reads as a picture."""
 
 _Job = tuple[RenderedPageLike, list[GraphNode], dict[str, bytes], int]
 
@@ -71,13 +76,21 @@ def caption_visuals(
     """Add a caption node for every visual the pages show; a page whose visuals did not
     change takes what it was answered before, from `readings`."""
     under = _headings_above(extracted)
+    held = _pictures_held(extracted)
+    read_from_words = {node.id for node in extracted.nodes
+                       if node.type in CONTAINER_TYPES and held.get(node.id, 0) <= TABLE_PICTURES}
     # A figure drawn in vectors is described through the words that lead it.
     by_page = {
         index: found
         for index, units in units_by_page(
-            extracted, pages, kinds=(*VISUAL_TYPES, NodeType.TEXT_CHUNK), page_of=page_of
+            extracted, pages, kinds=(*VISUAL_TYPES, NodeType.TEXT_CHUNK), page_of=page_of,
+            # A table read from its words says nothing of the pictures in it: they are asked.
+            alone=frozenset(
+                edge.target_id for edge in extracted.edges
+                if edge.type is EdgeType.CONTAINS and edge.source_id in read_from_words),
         ).items()
-        if (found := tuple(n for n in units if n.type in VISUAL_TYPES or leads_a_figure(n)))
+        if (found := tuple(n for n in units if n.id not in read_from_words
+                           and (n.type in VISUAL_TYPES or leads_a_figure(n))))
     }
     jobs: list[_Job] = [
         (page, batch, {node.id: crops[node.id] for node in batch}, part)
@@ -146,6 +159,22 @@ def caption_visuals(
             }
         )
     return apply_hierarchy_decisions(extracted, tuple(decorative))
+
+
+def _pictures_held(extracted: ExtractedDocument) -> dict[str, int]:
+    """How many pictures and charts each node holds, at any depth."""
+    parent = {edge.target_id: edge.source_id for edge in extracted.edges
+              if edge.type in (EdgeType.CONTAINS, EdgeType.OUTLINE_PARENT)}
+    held: dict[str, int] = {}
+    for node in extracted.nodes:
+        if node.type not in (NodeType.IMAGE, NodeType.CHART):
+            continue
+        at, seen = parent.get(node.id), {node.id}
+        while at is not None and at not in seen:
+            seen.add(at)
+            held[at] = held.get(at, 0) + 1
+            at = parent.get(at)
+    return held
 
 
 def _batched(nodes: list[GraphNode]) -> list[list[GraphNode]]:

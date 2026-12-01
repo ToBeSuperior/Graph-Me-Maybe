@@ -115,21 +115,14 @@ A drive not on this computer links to its download page.
 
 ## Mail
 
-**Manage › Mail** connects a mailbox over IMAP: pick the service (NAVER WORKS, Naver, Daum, Zoho,
-Gmail; DaouOffice and Hiworks take your company's own server, and **Other** lets you type the
-server and port), your address and an **app password** (made in the mail service's security
-settings; it stays on this computer and is never shown again).
-
-**Gmail** connects with **Sign in with Google** instead: the browser opens Google's sign-in, you
-allow reading your mail (read only -- nothing is sent, moved or deleted), and the account shows
-up on the page. The sign-in is kept in your system's credential store; disconnecting revokes it at
-Google. Gmail's counting gives how many messages carry attachments, not their size. Until Google
-has verified the app, Google shows an "unverified app" screen first.
-
-**Outlook** -- a personal account (Outlook.com, Hotmail) or a work or school one (Microsoft 365)
--- connects with **Sign in with Microsoft** the same way: read only, kept in your credential
-store, and Junk Email, Deleted Items and drafts are not read. A company may need its IT admin to
-approve Graph-Me-Maybe once before its people can sign in; Microsoft says so on its sign-in page.
+**Manage › Mail** connects Gmail, Outlook, Naver or any other mailbox through **Thunderbird**,
+the free mail app by Mozilla (**Connect Gmail and Outlook with Thunderbird**). You sign in within
+Thunderbird, so no password is kept in Graph-Me-Maybe; the app reads the mail Thunderbird keeps
+on this computer, taking new mail as Thunderbird receives it (so keep Thunderbird running).
+Trash, junk and drafts are not read. When Thunderbird is not installed, **Install Thunderbird**
+downloads Mozilla's installer, checks that Mozilla signed it and installs it (Windows asks for an
+administrator once). **Add a mail account in Thunderbird** opens it; type your address there and
+sign in, and the account shows on the page to connect.
 
 Connecting counts the mailbox and reads nothing. The app then asks, with the number of messages
 and the oldest month, the attachments and their size: **Read all**, **Only the last N months**,
@@ -182,6 +175,14 @@ documents chosen; a chosen file edited and built again stays chosen. Files dropp
 become the scope; in the app's own window a file no graph
 holds is built into the workspace open first, and the question waits for it; one another workspace
 holds is offered to be asked there. A chip's × takes it off.
+
+**The period.** Beside the box, **Period** keeps a question to documents of some dates -- a mail
+by when it was sent, a file by when it was last changed: the last week, month, 3 months or year,
+or two days chosen. Left at **from the question**, a period the question names is read from it
+by the same model call that turns the question into search queries, told the day it is asked
+("지난달", "최근 3개월", "2025년 3분기", "작년 연말쯤", "last week"; "최근" or "latest" alone is
+the last 30 days) -- no extra call -- and the turn says what it kept to, with **Search every date
+instead**. A period holding no document searches every date and says so.
 
 **The answer.** Written from the documents found, in the question's language (English
 when the question has none — only numbers or codes). It starts collapsed to four lines. A `[file

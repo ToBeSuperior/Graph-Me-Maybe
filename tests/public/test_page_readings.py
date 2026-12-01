@@ -20,7 +20,6 @@ from graphme.adapters.storage.assets import LocalAssetStore
 from graphme.application import page_readings
 from graphme.application.corpus_build import build_graph
 from graphme.application.document_graph import DocumentGraphBuilder
-from graphme.application.outline_join import JOIN_READINGS
 from graphme.application.page_readings import PageReading, PageReadings, page_key
 from graphme.config import Settings
 from graphme.domain.enums import DocumentFormat, NodeType
@@ -148,9 +147,9 @@ def test_an_edited_page_is_the_only_page_asked_again(tmp_path: Path) -> None:
     assert again.count("figures") == 0  # pages of words alone: no figure to ask about
     assert again.runs and all(2 in run for run in again.runs)  # only runs holding the edit
     assert again.count("headings") == 1
-    # The two page breaks beside the edited page, each read as a break always is.
+    # The two page breaks beside the edited page, each read as often as a page is.
     assert {k: n for k, n in again.asked.items() if k[0] == "join"} == {
-        ("join", 2): JOIN_READINGS, ("join", 3): JOIN_READINGS}
+        ("join", 2): 1, ("join", 3): 1}
     assert built.document.metadata["pages_read"] == 1
     assert built.document.metadata["pages_reused"] == 2
 
@@ -570,3 +569,46 @@ def test_words_set_side_by_side_are_asked_as_a_possible_figure(tmp_path: Path) -
     _builder(model, tmp_path).build(source, DocumentFormat.PDF)
 
     assert model.by("figures") == {1}
+
+
+def test_a_vector_is_kept_at_the_precision_the_graph_stores(tmp_path: Path) -> None:
+    """Neo4j keeps a vector as 32-bit floats; kept here at 64 it took twice the room for
+    nothing. A vector kept at 64 by an earlier build is embedded again once, then swept."""
+    from array import array
+
+    from graphme.adapters.embedding import vector_key
+
+    old = vector_key("invented-embedder", passage_hash("Fill the tank."))
+    (tmp_path / f"{old}.vec").write_bytes(array("d", [9.0, 9.0]).tobytes())
+    inner = _Embedder()
+    kept = KeptVectors(inner, tmp_path, model="invented-embedder", dimensions=2)
+
+    assert kept.embed_texts(["Fill the tank."]) == [[14.0, 0.5]]
+    assert inner.sent == ["Fill the tank."]
+    files = [p for p in tmp_path.iterdir() if p.suffix != ".vec"]
+    assert [p.stat().st_size for p in files] == [2 * 4]
+    assert KeptVectors(_Embedder(), tmp_path, model="invented-embedder",
+                       dimensions=2).embed_texts(["Fill the tank."]) == [[14.0, 0.5]]
+
+    sweep_vectors(tmp_path, model="invented-embedder", hashes=[passage_hash("Fill the tank.")],
+                  before=float("inf"))
+    assert not (tmp_path / f"{old}.vec").exists() and len(list(tmp_path.iterdir())) == 1
+
+
+def test_a_reading_is_kept_by_place_not_by_id(tmp_path: Path) -> None:
+    readings = PageReadings(tmp_path)
+    answer = {"a1": {"parent": "b2"}, "list": ["c3", "a1x"]}
+    readings.put("k", PageReading(names=("a1", "b2", "c3"), answer=answer))
+
+    stored = (tmp_path / "k.json").read_text(encoding="utf-8")
+    assert '"names"' not in stored and ", " not in stored
+    assert not any(f'"{name}"' in stored for name in ("a1", "b2", "c3"))
+    found = readings.get("k")
+    assert found is not None
+    assert found.said(["x", "y", "z"]) == {"x": {"parent": "y"}, "list": ["z", "a1x"]}
+    assert found.said(["x", "y"]) is None
+
+
+def test_a_reading_kept_with_its_ids_is_asked_again(tmp_path: Path) -> None:
+    (tmp_path / "k.json").write_text('{"names": ["a1"], "answer": {"a1": 1}}', encoding="utf-8")
+    assert PageReadings(tmp_path).get("k") is None

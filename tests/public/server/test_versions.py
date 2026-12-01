@@ -17,6 +17,9 @@ _FINAL = Member("final", "Invented quay rules final.docx", 1_700_000_000.0)
 
 
 class _VersionedRag:
+    def question_period(self, question: str, history: Any = ()) -> Any:
+        return None  # the split names no period
+
     text_only = False
 
     def find(self, question: str, *, documents: int, **_: Any) -> list[GraphSource]:

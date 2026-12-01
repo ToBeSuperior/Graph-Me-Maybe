@@ -8,6 +8,7 @@ the messages wire translates it here, and nowhere else.
 from __future__ import annotations
 
 import base64
+import functools
 import logging
 import threading
 import time
@@ -143,6 +144,9 @@ def picture_type(image: bytes) -> str:
     return "image/jpeg" if image.startswith(b"\xff\xd8") else "image/png"
 
 
+# Every question about a page sends the same page: shrunk once, not once a call. A few pages
+# are in flight at a time, each held with its shrunk copy (~1.5 MB a page).
+@functools.lru_cache(maxsize=32)
 def _held(png: bytes) -> bytes:
     try:
         image = Image.open(BytesIO(png))

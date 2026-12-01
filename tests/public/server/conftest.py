@@ -27,6 +27,14 @@ def _every_mailbox_asked_first(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _thunderbird_has_finished(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A profile a test just wrote is not one Thunderbird is still downloading into: counted at
+    once. `test_counting_waits_while_thunderbird_downloads` sets the real quiet time."""
+    from graphme.server import mail_accounts
+    monkeypatch.setattr(mail_accounts, "THUNDERBIRD_QUIET_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _no_settling_later(monkeypatch: pytest.MonkeyPatch) -> None:
     """A build gives back what it read again 30 s, 2 and 10 minutes later, on a thread that
     looks `online_only` and `evict` up when it wakes: left to run, it woke inside a later test

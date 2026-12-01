@@ -37,7 +37,7 @@ def test_only_naming_nothing_in_the_graph_finds_nothing() -> None:
     rag = GraphRag(SimpleNamespace(driver=None, version_pairs=list, current=_same), embedder=None,  # type: ignore[arg-type]
                    endpoint=None, client=None, model="m", dimensions=3,  # type: ignore[arg-type]
                    relevance_floor=0.0, dense_weight=0.6, rrf_k=60, wait=lambda _: None)
-    rag._asked = lambda question, history=(): (("q",), (), "q")  # type: ignore[method-assign]
+    rag._asked = lambda question, history=(): (("q",), (), "q", None)  # type: ignore[method-assign]
     rag._shared = lambda key, work: _ranked() if key[0] == "found" else work()  # type: ignore[method-assign]
 
     assert rag._found("invented", 3, only=frozenset({"deleted-since"})) == []
@@ -104,7 +104,7 @@ def test_a_document_left_out_has_no_passage_found() -> None:
     rag = GraphRag(SimpleNamespace(driver=None, version_pairs=list, current=_same), embedder=None,  # type: ignore[arg-type]
                    endpoint=None, client=None, model="m", dimensions=3,  # type: ignore[arg-type]
                    relevance_floor=0.0, dense_weight=0.6, rrf_k=60, wait=lambda _: None)
-    rag._asked = lambda question, history=(): (("q",), (), "q")  # type: ignore[method-assign]
+    rag._asked = lambda question, history=(): (("q",), (), "q", None)  # type: ignore[method-assign]
     rag._shared = lambda key, work: _ranked() if key[0] == "found" else work()  # type: ignore[method-assign]
     rag._linked = lambda found, question, only=None, exclude=frozenset(): found  # type: ignore[method-assign]
 
@@ -121,7 +121,7 @@ def test_a_document_left_out_takes_its_other_versions_with_it() -> None:
     rag = GraphRag(SimpleNamespace(driver=None, version_pairs=list, current=_same), embedder=None,  # type: ignore[arg-type]
                    endpoint=None, client=None, model="m", dimensions=3,  # type: ignore[arg-type]
                    relevance_floor=0.0, dense_weight=0.6, rrf_k=60, wait=lambda _: None)
-    rag._asked = lambda question, history=(): (("q",), (), "q")  # type: ignore[method-assign]
+    rag._asked = lambda question, history=(): (("q",), (), "q", None)  # type: ignore[method-assign]
     rag._shared = lambda key, work: _ranked() if key[0] == "found" else work()  # type: ignore[method-assign]
     rag._linked = lambda found, question, only=None, exclude=frozenset(): found  # type: ignore[method-assign]
     # handbook 2026 (b) and its 2025 version (c)
@@ -143,7 +143,7 @@ def test_a_version_the_scope_names_stays_when_another_is_left_out() -> None:
     rag = GraphRag(SimpleNamespace(driver=None, version_pairs=list, current=_same), embedder=None,  # type: ignore[arg-type]
                    endpoint=None, client=None, model="m", dimensions=3,  # type: ignore[arg-type]
                    relevance_floor=0.0, dense_weight=0.6, rrf_k=60, wait=lambda _: None)
-    rag._asked = lambda question, history=(): (("q",), (), "q")  # type: ignore[method-assign]
+    rag._asked = lambda question, history=(): (("q",), (), "q", None)  # type: ignore[method-assign]
     rag._shared = lambda key, work: _ranked() if key[0] == "found" else work()  # type: ignore[method-assign]
     rag._linked = lambda found, question, only=None, exclude=frozenset(): found  # type: ignore[method-assign]
     family = by_document([(Member("b", "Handbook 2026.docx", 2.0),
@@ -168,7 +168,7 @@ def test_a_scope_naming_a_rebuilt_document_finds_the_one_built_in_its_place() ->
                    embedder=None, endpoint=None, client=None, model="m",  # type: ignore[arg-type]
                    dimensions=3, relevance_floor=0.0, dense_weight=0.6, rrf_k=60,
                    wait=lambda _: None)
-    rag._asked = lambda question, history=(): (("q",), (), "q")  # type: ignore[method-assign]
+    rag._asked = lambda question, history=(): (("q",), (), "q", None)  # type: ignore[method-assign]
     rag._shared = lambda key, work: _ranked() if key[0] == "found" else work()  # type: ignore[method-assign]
     rag._linked = lambda found, question, only=None, exclude=frozenset(): found  # type: ignore[method-assign]
 

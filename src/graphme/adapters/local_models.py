@@ -4,12 +4,13 @@ A model is one GGUF file in the app's home (`models/`), fetched from where its r
 kept only once its SHA-256 matches; removing it is deleting the file. It is served by llama.cpp's
 own server (`llama-server`, fetched into `llama/` the same way, pinned to one build), a child
 of this process on this machine's loopback only, at a port the OS assigns. Ollama was measured
-first and dropped: its Windows package carries CUDA and is 1.5 GB, llama.cpp's CPU build 24 MB,
+first and dropped: its Windows package carries CUDA and is 1.5 GB, llama.cpp's Vulkan build 35 MB,
 and an 8 GB laptop is the machine this is for.
 """
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 import platform as platforms
 import shutil
@@ -40,6 +41,8 @@ CONTEXT_TOKENS = 8192
 """The longest text the server takes in one piece; a passage is cut well below it."""
 
 
+_log = logging.getLogger(__name__)
+
 @dataclass(frozen=True)
 class ServerBuild:
     """llama.cpp's server for one platform: its archive and the archive's SHA-256."""
@@ -55,14 +58,21 @@ _BUILDS = {
                           "389977376e89be4708e3e20c2f0c70b7252d15f5b848e754a26cf5fb06748d7c"),
     ("darwin", "x64"): ("macos-x64.tar.gz",
                         "f71341bfd7234e52b69c0717ab7e5f1a044d5df1afef5caa6e94ee21fc1cc40b"),
-    ("linux", "x64"): ("ubuntu-x64.tar.gz",
-                       "b0a29cc015275b751c0323875db007583b3bd1cb31e921087dd3cd3d37d5eef9"),
-    ("win32", "x64"): ("win-cpu-x64.zip",
-                       "a39ae0a534a3ccfbf5c10b5b5c662da93cecac3c796173de786b7e89f4f0ccfa"),
-    ("win32", "arm64"): ("win-cpu-arm64.zip",
-                         "83f8b73d1d14566246df2fbce90263c584e596ce8a62c45f0f26583e37b6c58e"),
+    ("linux", "x64"): ("ubuntu-vulkan-x64.tar.gz",
+                       "2281587678a5bb47cd88e587f48e792f12a0c550d3dd9348ebbf2dc80696a8ea"),
+    ("linux", "arm64"): ("ubuntu-vulkan-arm64.tar.gz",
+                         "da82f384d703f33acb456f3de792bcbbfc9a701d79db778b9884bc58a091c73a"),
+    ("win32", "x64"): ("win-vulkan-x64.zip",
+                       "34a0366b9d9d22d09a58dd2958570f2549568067f3f15de771fc1909e888dd80"),
+    ("win32", "arm64"): ("win-vulkan-arm64.zip",
+                         "4bd044a35b60d7c012de765a719f2bbf17a888cf87191a9c7283432acb6de3e3"),
 }
-"""Checksums as GitHub states them for the release's assets."""
+"""Checksums as GitHub states them for the release's assets. Each build runs on the machine's
+graphics where it has any -- Metal on a Mac; Vulkan, which reaches NVIDIA, AMD and Intel
+graphics through the display driver alone, elsewhere -- and on llama.cpp's CPU backend, which
+every build carries, where it has none."""
+CPU_ONLY = ("--device", "none")
+"""Started again with this when the graphics cannot run it: the CPU backend alone."""
 
 
 def server_build(platform: str = sys.platform, machine: str | None = None) -> ServerBuild:
@@ -183,34 +193,46 @@ class LocalModels:
             if not self.installed(model):
                 raise LookupError(f"{model.file} is not installed")
             server, port = self._server(), _free_port()
-            log = (self.root / "llama" / f"{Path(model.file).stem}.log").open("ab")
-            options: dict[str, Any] = {"stdout": log, "stderr": subprocess.STDOUT,
-                                       "stdin": subprocess.DEVNULL}
+            log = str(self.root / "llama" / f"{Path(model.file).stem}.log")
+            options: dict[str, Any] = {"stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
             if self._platform != "win32":
                 options["start_new_session"] = True
+            def args(port: int) -> list[str]:
+                return [str(server), "-m", str(self.path(model)), "--embedding",
+                        "--host", "127.0.0.1", "--port", str(port),
+                        "-c", str(CONTEXT_TOKENS), "-b", str(CONTEXT_TOKENS),
+                        "-ub", str(CONTEXT_TOKENS)]
             try:
-                child = self._popen(
-                    [str(server), "-m", str(self.path(model)), "--embedding",
-                     "--host", "127.0.0.1", "--port", str(port),
-                     "-c", str(CONTEXT_TOKENS), "-b", str(CONTEXT_TOKENS),
-                     "-ub", str(CONTEXT_TOKENS)], **options)
-            finally:
-                log.close()
-            for _ in range(WAIT_SECONDS):
-                if self._healthy(port):
-                    break
-                if child.poll() is not None:
-                    raise RuntimeError(f"the search model server stopped -- see {log.name}")
-                time.sleep(1)
-            else:
-                child.terminate()
-                raise RuntimeError(f"the search model server did not start -- see {log.name}")
+                child = self._started(args(port), port, log, options)
+            except RuntimeError as error:
+                # A graphics driver that cannot run it stops it at start: the CPU then does.
+                _log.warning("the search model server did not start on the graphics, "
+                             "starting it on the CPU -- %s", error)
+                port = _free_port()
+                child = self._started([*args(port), *CPU_ONLY], port, log, options)
             url = f"http://127.0.0.1:{port}/v1"
             self._running[model.file] = (child, url)
             if not self._exit_hooked:
                 atexit.register(self.stop_all)
                 self._exit_hooked = True
             return url
+
+    def _started(self, args: list[str], port: int, log: str,
+                 options: dict[str, Any]) -> Any:
+        """The server started with `args`, once it answers on `port`; its output to `log`."""
+        out = open(log, "ab")  # noqa: SIM115 -- the child holds it; closed here once started
+        try:
+            child = self._popen(args, stdout=out, **options)
+        finally:
+            out.close()
+        for _ in range(WAIT_SECONDS):
+            if self._healthy(port):
+                return child
+            if child.poll() is not None:
+                raise RuntimeError(f"the search model server stopped -- see {log}")
+            time.sleep(1)
+        child.terminate()
+        raise RuntimeError(f"the search model server did not start -- see {log}")
 
     def stop(self, model: ModelFile) -> None:
         with self._lock:

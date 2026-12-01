@@ -131,7 +131,7 @@ class KeptVectors(BatchEmbedder):
 
     def _read(self, key: str) -> list[float] | None:
         try:
-            vector = list(array("d", (self._folder / f"{key}.vec").read_bytes()))
+            vector = list(array("f", (self._folder / f"{key}{VECTOR_SUFFIX}").read_bytes()))
         except (OSError, ValueError):
             return None
         if not vector or (self._dimensions is not None and len(vector) != self._dimensions):
@@ -140,9 +140,13 @@ class KeptVectors(BatchEmbedder):
 
     def _write(self, key: str, vector: list[float]) -> None:
         with contextlib.suppress(OSError):
-            write_atomic(self._folder / f"{key}.vec", array("d", vector).tobytes(),
+            write_atomic(self._folder / f"{key}{VECTOR_SUFFIX}", array("f", vector).tobytes(),
                          suffix=".part", sync=False)
 
+
+VECTOR_SUFFIX = ".v32"
+"""A kept vector's file: 32-bit floats, as the graph stores it. A `.vec` file is the older
+64-bit layout, never read and swept."""
 
 PASSAGE_HASH = "text_hash"
 """The passage property its `passage_hash` is kept under."""
@@ -170,12 +174,12 @@ def sweep_vectors(folder: Path, *, model: str, hashes: Iterable[str], before: fl
         return 0
     keep = {vector_key(model, hashed, address) for hashed in hashes}
     removed = 0
-    for path in [*folder.glob("*.vec"), *folder.glob("*.part")]:
+    for path in [*folder.glob(f"*{VECTOR_SUFFIX}"), *folder.glob("*.vec"), *folder.glob("*.part")]:
         try:
             stale = path.stat().st_mtime < before
         except OSError:
             continue
-        if stale and (path.suffix == ".part" or path.stem not in keep):
+        if stale and (path.suffix in (".part", ".vec") or path.stem not in keep):
             path.unlink(missing_ok=True)
             removed += 1
     return removed

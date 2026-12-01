@@ -22,7 +22,6 @@ from graphme.adapters.rendering.page_renderer import RendersPages
 from graphme.adapters.rendering.pdf_pages import page_ink
 from graphme.adapters.vision.carried_outline import Carried, Placements
 from graphme.application.outline_join import (
-    JOIN_READINGS,
     MAX_HEADING_LINES,
     Answer,
     Joining,
@@ -385,8 +384,8 @@ class RenderedHierarchyScopeProvider:
 
     def _join(self, joining: Joining, request: PageJoinRequest, key: str,
               names: Sequence[str], document: str) -> dict[str, Answer]:
-        """One page break: `JOIN_READINGS` readings, a third where they differ, the vote --
-        or the vote kept under `key`, while every place it names is still offered."""
+        """One page break: as many readings as a page gets, one more where they differ, the
+        vote -- or the vote kept under `key`, while every place it names is still offered."""
         failed = False
 
         def once() -> tuple[JoinPlacement, ...]:
@@ -399,8 +398,10 @@ class RenderedHierarchyScopeProvider:
                 return ()
 
         def asked() -> dict[str, Answer]:
-            readings = [once() for _ in range(JOIN_READINGS)]
-            if joining.disagree(request, readings):
+            # Each reading stands on its own: asked together, not one after the other.
+            with ThreadPoolExecutor(max_workers=self._readings) as pool:
+                readings = list(pool.map(lambda _: once(), range(self._readings)))
+            if len(readings) > 1 and joining.disagree(request, readings):
                 readings.append(once())
             return joining.vote(request, readings)
 

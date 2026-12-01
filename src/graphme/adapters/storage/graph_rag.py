@@ -26,7 +26,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, TypeVar, cast
 
 import httpx
@@ -49,6 +49,7 @@ from graphme.adapters.storage.answer_prompt import (
     _prompt,
     _Split,
     asked_after,
+    asked_on,
     asked_with_samples,
     language_samples,
 )
@@ -391,6 +392,10 @@ class GraphRag:
     def _driver(self) -> neo4j.Driver:
         return self._space.driver
 
+    def documents_between(self, start: float, end: float) -> set[str]:
+        """The documents dated in [start, end): a question kept to a period searches these."""
+        return self._space.documents_between(start, end)
+
     def _query(self, query: str, **parameters: Any) -> Any:
         """`execute_query`, held to the workspace (`WorkspaceScope.cypher`)."""
         return self._driver.execute_query(self._scope.cypher(query), **parameters)
@@ -401,7 +406,23 @@ class GraphRag:
         on_progress: Callable[[int, int], None] | None = None,
     ) -> int:
         """Cut every document not yet cut, embed every passage not yet embedded with this
-        model; how many were embedded."""
+        model, then rate, relate and group what changed; how many were embedded."""
+        embedded = self.embed_passages(document_ids, on_progress)
+        # How alike two documents are weighs their passages by importance: measured again
+        # whenever that is -- every document just embedded is rated again.
+        self._rate(document_ids)
+        self._similar.relate(document_ids)
+        self._space.group_versions()
+        self._space.link_replies()
+        return embedded
+
+    def embed_passages(
+        self,
+        document_ids: Sequence[str] | None = None,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> int:
+        """Cut and embed alone, nothing measured across documents: what a build does behind
+        its reading, each document as it is put, before `embed` settles the corpus once."""
         for document_id, name in self._space.documents_to_cut(
             document_ids, rule=CHUNK_RULE
         ).items():
@@ -445,11 +466,6 @@ class GraphRag:
             )
             if on_progress is not None:
                 on_progress(start + len(batch), len(rows))
-        # How alike two documents are weighs their passages by importance: measured again
-        # whenever that is -- every document just embedded is rated again.
-        self._rate(document_ids)
-        self._similar.relate(document_ids)
-        self._space.group_versions()
         return len(rows)
 
     def _rate(self, document_ids: Sequence[str] | None) -> None:
@@ -654,7 +670,7 @@ class GraphRag:
         nor are they brought as linked.
         Copies and versions of one document (`family`, `_families`) fold to the best-ranked of
         them (`fold_versions`) once `only` and `exclude` are applied."""
-        queries, said, searched = self._asked(question, history)
+        queries, said, searched, _ = self._asked(question, history)
         only, exclude = self._resolved_scope(only, exclude, family or {})
 
         def search() -> list[neo4j.Record]:
@@ -771,7 +787,7 @@ class GraphRag:
         key, asked = self._split_key(question, history)
         split = SPLITS.get(key, lambda: self._split_question(question, asked, history),
                            keep=lambda split: split is not None)
-        return split or ((question,), (), question)
+        return split or ((question,), (), question, None)
 
     def last_queries(self, question: str, history: Sequence[Turn] = ()) -> tuple[str, ...]:
         """What the question was searched for, read from the split kept when it was asked
@@ -780,10 +796,17 @@ class GraphRag:
         split = SPLITS.get(key, lambda: None, keep=lambda split: split is not None)
         return split[0] if split else (question,)
 
+    def question_period(self, question: str, history: Sequence[Turn] = ()) -> Period | None:
+        """The days the question keeps to -- first day, last day (None when open), and its
+        words saying so -- as the split reads them (`SPLIT_SYSTEM`): the search after it reads
+        the same split, so this asks the model nothing more. None when it names no period."""
+        return self._asked(question, history)[3]
+
     def _split_key(self, question: str, history: Sequence[Turn]) -> tuple[tuple[str, ...], str]:
         """What a split is kept by -- the endpoint and model asked and what they are sent --
-        and what they are sent."""
-        asked = asked_after(history, asked_with_samples(question, self._language_samples()))
+        and what they are sent: the day too, since a period is counted from it."""
+        asked = asked_after(history, asked_on(today(), asked_with_samples(
+            question, self._language_samples())))
         return (self._endpoint.wire, self._endpoint.base_url, self._endpoint.model, asked), asked
 
     def _complete(self, **ask: Any) -> str:
@@ -813,13 +836,16 @@ class GraphRag:
         standalone = written.standalone if isinstance(written, _FollowUp) else ""
         searched = standalone.strip() or question
         parts = _kept(written.queries, MAX_QUERIES)
+        period = _period(written)
+        # One thing asked is searched as the question words it -- but without a period's words
+        # ("지난달"), which no passage holds: the period keeps the search to its days instead.
         # The same queries in the documents' other languages: what full-text search matches.
-        queries = tuple(dict.fromkeys((*(parts if len(parts) > 1 else (searched,)),
+        queries = tuple(dict.fromkeys((*(parts if len(parts) > 1 or period else (searched,)),
                                        *_kept(written.translated, MAX_QUERIES * 2))))
         # A name is one the question writes: one copied off the samples names nothing asked.
         held = folded(f"{question}\n{searched}")
         named = [phrase for phrase in written.documents if folded(phrase) in held]
-        return queries, _kept(named, MAX_QUERIES), searched
+        return queries, _kept(named, MAX_QUERIES), searched, period
 
     def _language_samples(self) -> list[str]:
         """A line of each language the space's documents are written in, from one passage of
@@ -996,8 +1022,8 @@ class GraphRag:
 
 
 def _links_of(scope: WorkspaceScope) -> str:
-    """The documents linked to `doc`: those a page of it names, those naming it, and those
-    related to it by what they say."""
+    """The documents linked to `doc`: those a page of it names, those naming it, those related
+    to it by what they say, and the messages of its conversation it answers or is answered by."""
     # The workspace's label is what document_id is indexed under; without it every mention in
     # the space is read for each document a hop reaches.
     return f"""CALL (doc) {{
@@ -1010,11 +1036,41 @@ def _links_of(scope: WorkspaceScope) -> str:
             UNION
             MATCH (doc)-[:SIMILAR_TO]-(n:Document)
             RETURN n.id AS other, 'similar' AS direction
+            UNION
+            // a reply names the message it answers, as a document names another
+            MATCH (doc)-[:REPLIES_TO]->(n:Document)
+            RETURN n.id AS other, 'cites' AS direction
+            UNION
+            MATCH (n:Document)-[:REPLIES_TO]->(doc)
+            RETURN n.id AS other, 'cited_by' AS direction
           }}"""
 
-_Asked = tuple[tuple[str, ...], tuple[str, ...], str]
-"""A question's split: its search queries, the phrases naming a document, and the question as
-it is searched for."""
+Period = tuple[date | None, date | None, str]
+"""The days a question keeps to: the first, the last (None when an end is open), and the words
+of the question saying so."""
+_Asked = tuple[tuple[str, ...], tuple[str, ...], str, Period | None]
+"""A question's split: its search queries, the phrases naming a document, the question as it
+is searched for, and the period it keeps to."""
+
+
+def today() -> date:
+    """The day a question is asked on, as this machine counts days."""
+    return date.today()
+
+
+def _period(written: _Split) -> Period | None:
+    """The split's period, its days read; None when it names none, or none readably."""
+    period = written.period
+    if period is None or not period.said.strip():
+        return None
+    try:
+        since, until = (date.fromisoformat(d) if d.strip() else None
+                        for d in (period.since, period.until))
+    except ValueError:
+        return None
+    if since is None and until is None:
+        return None
+    return since, until, period.said.strip()
 SPLITS: Remembered[_Asked | None] = Remembered(256)
 """Each question's split (`GraphRag._asked`), by the endpoint and model asked and what they
 were sent -- the question beside its workspace's language samples, after the turns before

@@ -15,9 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from graphme import model_endpoint, release_assets
 from graphme.providers import DEFAULT_EMBEDDER
 
-MICROSOFT_CLIENT_ID = "a5097817-de94-4b4c-b26c-7f2e25e3264d"
-"""The project's Microsoft app registration (Graph-Me-Maybe): an identifier, not a secret."""
-
 _log = logging.getLogger(__name__)
 
 RELEVANCE_FLOORS = {"text-embedding-3-large": 0.2, "harrier-oss-v1-0.6b": 0.39, "KURE-v1": 0.46}
@@ -36,7 +33,7 @@ LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 """This machine's names. `[::1]` is how a Host header writes the IPv6 one."""
 
 _SECRET_CONFIG_KEYS = {"api_key", "embedding_key", "neo4j_password", "server_key",
-                       "box_client_secret", "google_client_secret"}
+                       "box_client_secret"}
 ENV_FIELDS = {
     "GRAPHME_PROFILE": "profile",
     "GRAPHME_DATA_DIR": "data_dir",
@@ -69,9 +66,6 @@ ENV_FIELDS = {
     "GRAPHME_PREVIEW_CACHE_MB": "preview_cache_mb",
     "GRAPHME_BOX_CLIENT_ID": "box_client_id",
     "GRAPHME_BOX_CLIENT_SECRET": "box_client_secret",
-    "GRAPHME_GOOGLE_CLIENT_ID": "google_client_id",
-    "GRAPHME_GOOGLE_CLIENT_SECRET": "google_client_secret",
-    "GRAPHME_MICROSOFT_CLIENT_ID": "microsoft_client_id",
 }
 _FLOAT_FIELDS = {"render_timeout_seconds", "relevance_floor", "hybrid_dense_weight",
                  "link_discount"}
@@ -226,12 +220,6 @@ class Settings(BaseModel):
     box_client_id: str | None = None
     """The user's own Box app (OAuth 2.0, user authentication) that reads what they pick."""
     box_client_secret: str | None = Field(default=None, repr=False)
-    google_client_id: str | None = None
-    """The project's Google OAuth client (Desktop app) that signs in to read Gmail."""
-    google_client_secret: str | None = Field(default=None, repr=False)
-    microsoft_client_id: str = MICROSOFT_CLIENT_ID
-    """The Microsoft app registration that signs in to read Outlook mail; the project's own
-    unless set (a public client: an identifier, no secret)."""
     neo4j_heap: str = Field(default="1g", pattern=r"^[1-9][0-9]*[kmg]$")
     preview_cache_mb: int = Field(default=500, ge=0)
     """How much the pages drawn for a reader may take on disk, kept to be shown again with no

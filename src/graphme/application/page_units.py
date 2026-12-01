@@ -8,6 +8,7 @@ questions are run side by side under one shared limit.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol, TypeVar
 
@@ -76,14 +77,15 @@ def units_by_page(
     *,
     kinds: Sequence[NodeType],
     page_of: Mapping[str, int] | None = None,
+    alone: AbstractSet[str] = frozenset(),
 ) -> Mapping[int, tuple[GraphNode, ...]]:
     """The units of these kinds each page shows, in the document's own order.
 
     `page_of` answers first, for a caller that has laid a flowing document out. What
-    another visual holds is left out: it is read with its holder.
+    another visual holds is left out: it is read with its holder -- unless it is in `alone`.
     """
     by_label = {page.label: page.index for page in pages if page.label}
-    held = held_by_a_visual(extracted)
+    held = held_by_a_visual(extracted) - alone
     wanted = set(kinds)
     placed = page_of or {}
     grouped: dict[int, list[GraphNode]] = {}
