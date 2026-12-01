@@ -83,14 +83,17 @@ function ThunderbirdConnect({ connected }: { connected: boolean }) {
     refetchInterval: (q) => (opened && !q.state.data?.some((a) => !a.connected) ? 3000 : false) });
   const done = () => Promise.all([client.invalidateQueries({ queryKey: keys.mail }), client.invalidateQueries({ queryKey: keys.workspaces })]);
   const install = useMutation({ mutationFn: () => call(api.POST('/v1/mail/thunderbird/install', { body: { language: lang } })), onSuccess: done });
-  const open = useMutation({ mutationFn: () => call(api.POST('/v1/mail/thunderbird/open')),
-    onSuccess: (said) => { setOpened(true); client.setQueryData([...keys.mail, 'thunderbird-app'], said); } });
+  // Opened to add an account, the page waits for it; opened only to run, it does not.
+  const open = useMutation({ mutationFn: (_adding: boolean) => call(api.POST('/v1/mail/thunderbird/open')),
+    onSuccess: (said, adding) => { if (adding) setOpened(true); client.setQueryData([...keys.mail, 'thunderbird-app'], said); } });
   const connect = useMutation({
     mutationFn: (directory: string) => call(api.POST('/v1/mail/thunderbird', { body: { directory } })),
-    onSuccess: done,
+    onSuccess: () => { setOpened(false); return done(); },
   });
   const state = app.data;
-  const error = state?.error ?? (install.error && errorText(install.error)) ?? (open.error && errorText(open.error))
+  // The server's reason is English; the page says what happened in its own words, the reason after.
+  const error = (state?.error && `${t('mailThunderbirdNotInstalled')} (${state.error})`)
+    ?? (install.error && errorText(install.error)) ?? (open.error && errorText(open.error))
     ?? (connect.error && errorText(connect.error));
   return (
     <section className="grid gap-2 rounded-xl border border-line bg-panel p-4" aria-label={t('mailThunderbird')}>
@@ -99,7 +102,7 @@ function ThunderbirdConnect({ connected }: { connected: boolean }) {
       {connected && state?.installed && !state.running && (
         <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/30 bg-warn/5 px-3 py-1.5">
           {t('mailThunderbirdClosed')}
-          <Button size="sm" onClick={() => open.mutate()}>{t('mailThunderbirdStart')}</Button>
+          <Button size="sm" onClick={() => open.mutate(false)}>{t('mailThunderbirdStart')}</Button>
         </p>
       )}
       {!state || !found.data ? <Spinner /> : !state.installed ? (
@@ -122,7 +125,7 @@ function ThunderbirdConnect({ connected }: { connected: boolean }) {
           {opened && !found.data.some((a) => !a.connected)
             ? <p role="status" className="flex items-center gap-2 text-muted"><Spinner className="size-3" />{t('mailThunderbirdWaiting')}</p>
             : found.data.length === 0 && <p className="text-muted">{t('mailThunderbirdNone')}</p>}
-          <div><Button size="sm" onClick={() => open.mutate()}>{t('mailThunderbirdOpen')}</Button></div>
+          <div><Button size="sm" onClick={() => open.mutate(true)}>{t('mailThunderbirdOpen')}</Button></div>
         </>
       )}
       {error && <p role="alert" className="text-danger-fg">{error}</p>}

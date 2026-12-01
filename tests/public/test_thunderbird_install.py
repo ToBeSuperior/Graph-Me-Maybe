@@ -3,6 +3,7 @@ be signed by Mozilla before it runs -- and opened, where its first run asks for 
 Nothing is downloaded: the installer and the launcher are stand-ins."""
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 
 from graphme.adapters.sources.thunderbird_install import (
     ThunderbirdApp,
+    _powershell,
     download_url,
     signed_by_mozilla_mac,
     signed_by_mozilla_windows,
@@ -127,3 +129,20 @@ def test_nothing_is_started_where_thunderbird_is_not_installed() -> None:
                          running=lambda: False, launch_hidden=hidden.append)
 
     assert app.keep_running() is False and hidden == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+def test_the_installer_path_reaches_powershell_as_it_is_written() -> None:
+    path = r"C:\Temp\graphme-thunderbird-x\Thunderbird Setup 'beta' \"$HOME\".exe"
+    assert _powershell('"[$($args[0])]"', path) == f"[{path}]"
+
+
+def test_a_declined_administrator_prompt_is_said_as_such(monkeypatch: pytest.MonkeyPatch,
+                                                         tmp_path: Path) -> None:
+    from graphme.adapters.sources import thunderbird_install
+
+    said = iter(["Valid|CN=Mozilla Corporation, O=Mozilla Corporation", "declined"])
+    monkeypatch.setattr(thunderbird_install, "_powershell", lambda *_: next(said))
+    monkeypatch.setattr(thunderbird_install, "installed_app", lambda: None)
+    with pytest.raises(RuntimeError, match="administrator"):
+        thunderbird_install._install_windows(tmp_path / "Thunderbird Setup.exe")

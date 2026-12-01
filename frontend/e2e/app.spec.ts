@@ -1054,6 +1054,16 @@ test('Gmail connects through Thunderbird: installed, opened to add the account, 
   await box.getByRole('button', { name: 'Connect' }).click();
   await expect(page.getByTestId('mail-question')).toHaveText('1,240 messages since 2021-03 · 96 attachments (38 MB)');
   await expect(box.getByText('Connected')).toBeVisible();
+  await expect(box.getByText(/Type your address in the Thunderbird window/)).toHaveCount(0);
+});
+
+test('an install that fails says so in the page words, and can be asked again', async ({ page }) => {
+  await english(page);
+  const fake = await fakeApi(page);
+  fake.mail.thunderbird.error = "Thunderbird's installer ended without installing it";
+  await page.goto('/manage/mail');
+  await expect(page.getByText('Thunderbird was not installed. Press the button to try again.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Install Thunderbird/ })).toBeVisible();
 });
 
 test('with mail connected, starting at login is offered once and Thunderbird closed is said', async ({ page }) => {
@@ -1064,6 +1074,7 @@ test('with mail connected, starting at login is offered once and Thunderbird clo
   await expect(page.getByText('Thunderbird is closed, so no new mail is coming in.')).toBeVisible();
   await page.getByRole('button', { name: 'Start Thunderbird' }).click();
   await expect(page.getByText('Thunderbird is closed, so no new mail is coming in.')).toHaveCount(0);
+  await expect(page.getByText(/Type your address in the Thunderbird window/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Start with the computer' }).click();
   expect(fake.mail.login).toEqual([true]);
   await expect(page.getByRole('button', { name: 'Start with the computer' })).toHaveCount(0);

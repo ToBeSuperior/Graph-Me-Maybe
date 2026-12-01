@@ -1,4 +1,4 @@
-"""Graph-Me-Maybe: typed multimodal document graphs.
+"""Typed multimodal Graph-Me-Maybe.
 
     import graphme
     doc = graphme.read("report.pptx")
@@ -15,7 +15,7 @@ from graphme.config import Settings, load_settings
 from graphme.domain.models import ExtractedDocument
 from graphme.passages import Passage, passages
 
-__version__ = "0.2.9"
+__version__ = "0.2.10"
 
 __all__ = [
     "BuildReport", "ExtractedDocument", "GraphAnswer", "GraphMe", "GraphNotEmbedded",

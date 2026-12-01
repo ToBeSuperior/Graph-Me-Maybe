@@ -4,7 +4,7 @@ import type { Page, Route } from '@playwright/test';
 
 type Kind = 'box' | 'google' | 'onedrive' | 'dropbox' | 'icloud' | 'synology';
 
-interface Fake { found: Record<Kind, boolean>; workspaces: { active: string; mcp_enabled: boolean; mcp_changes: boolean; items: { id: string; name: string; mcp: boolean }[] }; opened: string[]; originals: string[]; deletedWorkspaces: string[]; connected: Record<Kind, boolean>; boxDrive: string[][]; box: { configured: boolean; connected: boolean; picked: Record<string, string>[]; built: number }; searchModels: Record<string, unknown>[]; installed: string[]; removed: string[]; reset: number; asked: string[]; answered: number; topK: number[]; saved: Record<string, string>[]; cancelled: string[]; refused: number; uploaded: string[]; built: string[][]; starting: number; threads: Record<string, FakeThread>; turns: { question: string; only: string[] | null; exclude: string[] | null; documents: number | null; stamp: string | null; period?: Record<string, unknown> }[]; scoped: string[][]; mail: { accounts: Record<string, unknown>[]; connected: Record<string, unknown>[]; read: unknown[]; earlier: number; left: string[]; thunderbird: { installed: boolean; running: boolean; opened: number; accounts: { directory: string; address: string; connected: boolean }[] }; login: boolean[] }; watch: Record<string, unknown>[]; watchBuilt: string[]; watchFolders: { path: string; kind: string }[]; deletedDocs: string[]; ungrouped: string[] }
+interface Fake { found: Record<Kind, boolean>; workspaces: { active: string; mcp_enabled: boolean; mcp_changes: boolean; items: { id: string; name: string; mcp: boolean }[] }; opened: string[]; originals: string[]; deletedWorkspaces: string[]; connected: Record<Kind, boolean>; boxDrive: string[][]; box: { configured: boolean; connected: boolean; picked: Record<string, string>[]; built: number }; searchModels: Record<string, unknown>[]; installed: string[]; removed: string[]; reset: number; asked: string[]; answered: number; topK: number[]; saved: Record<string, string>[]; cancelled: string[]; refused: number; uploaded: string[]; built: string[][]; starting: number; threads: Record<string, FakeThread>; turns: { question: string; only: string[] | null; exclude: string[] | null; documents: number | null; stamp: string | null; period?: Record<string, unknown> }[]; scoped: string[][]; mail: { accounts: Record<string, unknown>[]; connected: Record<string, unknown>[]; read: unknown[]; earlier: number; left: string[]; thunderbird: { installed: boolean; running: boolean; opened: number; error?: string | null; accounts: { directory: string; address: string; connected: boolean }[] }; login: boolean[] }; watch: Record<string, unknown>[]; watchBuilt: string[]; watchFolders: { path: string; kind: string }[]; deletedDocs: string[]; ungrouped: string[] }
 
 
 /** A conversation as the server keeps it. */
@@ -160,7 +160,7 @@ export async function fakeApi(page: Page,
     }
     // Thunderbird: installed when asked, opened to add an account, which then lists to connect.
     const bird = fake.mail.thunderbird;
-    const birdState = () => ({ installed: bird.installed, installing: false, error: null, running: bird.running });
+    const birdState = () => ({ installed: bird.installed, installing: false, error: bird.error ?? null, running: bird.running });
     const login = fake.mail.login;
     if (path === '/v1/login-item' && method === 'GET') return json(route, { enabled: login.at(-1) ?? false, supported: true });
     if (path === '/v1/login-item' && method === 'PUT') {

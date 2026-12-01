@@ -5,6 +5,16 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-01
+
+### Fixed
+
+- On Windows, Manage › Mail installs Thunderbird: the downloaded installer was refused as not
+  signed by Mozilla every time. Saying no to Windows' administrator prompt is now said as such,
+  and the button asks again.
+- The Mail page stops saying it waits for Thunderbird once the account is connected, or once
+  Thunderbird is only started, and says a failed install in the page's own words.
+
 ## [0.2.9] - 2026-12-01
 
 ### Added

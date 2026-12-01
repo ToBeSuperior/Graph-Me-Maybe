@@ -11,6 +11,7 @@ system's package manager installs it.
 """
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import subprocess
@@ -103,20 +104,27 @@ def _install_mac(image: Path, work: Path) -> Path:
 
 
 def _powershell(script: str, *args: str) -> str:
-    done = processes.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script,
-                          *args], capture_output=True, text=True)
+    """`script` run with `args` as `$args`. Words after `-Command` are read as more script, not
+    as arguments, so the whole call goes encoded, each argument a quoted literal."""
+    quoted = " ".join("'" + arg.replace("'", "''") + "'" for arg in args)
+    encoded = base64.b64encode(f"& {{ {script} }} {quoted}".encode("utf-16-le")).decode()
+    done = processes.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                          encoded], capture_output=True, text=True)
     return str(done.stdout).strip()
 
 
-def _install_windows(installer: Path) -> Path:  # pragma: no cover -- Windows only
+def _install_windows(installer: Path) -> Path:
     status, _, subject = _powershell(
         "$s = Get-AuthenticodeSignature -LiteralPath $args[0]; "
         "\"$($s.Status)|$($s.SignerCertificate.Subject)\"", str(installer)).partition("|")
     if not signed_by_mozilla_windows(status, subject):
         raise RuntimeError("the downloaded Thunderbird installer is not signed by Mozilla")
-    # Elevated: the installer writes to Program Files, and Windows asks the user once.
-    _powershell("Start-Process -FilePath $args[0] -ArgumentList '/S' -Verb RunAs -Wait",
-                str(installer))
+    # Elevated: the installer writes to Program Files, and Windows asks the user once; a "no"
+    # there is an error of Start-Process's, said apart from an installer that failed.
+    ran = _powershell("try { Start-Process -FilePath $args[0] -ArgumentList '/S' -Verb RunAs "
+                      "-Wait -ErrorAction Stop; 'ran' } catch { 'declined' }", str(installer))
+    if ran == "declined":
+        raise RuntimeError("Windows asked for an administrator's permission, and it was not given")
     found = installed_app()
     if found is None:
         raise RuntimeError("Thunderbird's installer ended without installing it")
