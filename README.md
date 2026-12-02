@@ -24,9 +24,9 @@
 
 <br>
 
-<a href="https://graphme.io/demo/en/"><img src="docs/assets/demo.gif" alt="Asking a question in Graph-Me-Maybe: the answer cites a spreadsheet row and a slide, and the source cell is highlighted on the rendered page" width="860"></a>
+<a href="https://graphme.io/demo/en/"><img src="docs/assets/demo.gif" alt="Asking a question in Graph-Me-Maybe: the answer cites a spreadsheet and a slide, each highlighted on the rendered page, then a follow-up about a contract" width="860"></a>
 
-<sub>An invented company's 32 documents. [Watch it as video](docs/assets/demo.mp4) · [Try the live demo](https://graphme.io/demo/en/)</sub>
+<sub>An invented company's 35 documents. [Watch it as video](docs/assets/demo.mp4) · [Try the live demo](https://graphme.io/demo/en/)</sub>
 
 </div>
 

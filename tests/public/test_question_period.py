@@ -47,7 +47,7 @@ def test_the_split_is_told_the_day_and_reads_the_period() -> None:
 
     assert period == (date(2026, 11, 1), date(2026, 11, 30), "지난달")
     assert "2026-12-01" in sent[0] and "Tuesday" in sent[0]
-    assert rag._asked("지난달 결제 영수증")[0] == ("payment receipt",)
+    assert rag._asked("지난달 결제 영수증")[0][0] == "payment receipt"
     assert len(sent) == 1  # the search after it reads the same split
 
 
@@ -68,3 +68,12 @@ def test_no_period_or_an_unreadable_one_keeps_the_question_open(period: Any) -> 
 
 def test_the_split_is_asked_for_the_period() -> None:
     assert "`period`" in SPLIT_SYSTEM and "YYYY-MM-DD" in SPLIT_SYSTEM
+
+
+def test_a_question_naming_a_period_is_also_searched_as_written() -> None:
+    # The period's words are what the question asks about ("3분기 영업이익"): a search over
+    # every date still weighs them, beside the query the split wrote without them.
+    rag = _rag({"queries": ["operating income"], "period": {
+        "said": "3분기", "since": "2026-07-01", "until": "2026-09-30"}}, [])
+
+    assert rag._asked("3분기 영업이익")[0] == ("operating income", "3분기 영업이익")

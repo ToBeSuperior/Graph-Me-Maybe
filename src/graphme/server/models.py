@@ -292,9 +292,10 @@ class Question(_Model):
     names."""
     until: date | None = None
     """Only documents dated this day or earlier."""
-    read_period: bool = True
-    """Whether a period the question names ("지난달", "최근 3개월") keeps the search to it;
-    false asks every document, as when the page's "all dates" is chosen."""
+    read_period: bool = False
+    """Whether a period the question names ("지난달", "최근 3개월") keeps the search to the
+    documents dated then. By default every date is searched, the question's words still
+    weighing its period: "3분기" names what a document is about more often than its date."""
 
     @model_validator(mode="before")
     @classmethod
@@ -490,7 +491,7 @@ class TurnRequest(_Model):
     since: date | None = None
     """The period this turn is kept to, as `Question.since`."""
     until: date | None = None
-    read_period: bool = True
+    read_period: bool = False
     """As `Question.read_period`."""
 
 

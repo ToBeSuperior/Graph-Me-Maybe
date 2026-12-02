@@ -57,10 +57,24 @@ def test_a_chosen_period_keeps_the_search_to_its_documents(demo: Demo,
                                "kept": True}
 
 
-def test_a_period_named_in_the_question_is_read(demo: Demo, client: TestClient) -> None:
+def test_a_period_named_in_the_question_keeps_to_no_days_by_default(
+    demo: Demo, client: TestClient
+) -> None:
+    # Every date is searched unless the question is asked to keep to its period: "3분기"
+    # names what a document is about, seldom the day it was saved.
     rag = _rag(demo)
 
     found = client.post("/v1/search", json={"question": "지난달 견적서"}).json()
+
+    assert rag.seen == [None] and found["period"] is None
+
+
+def test_a_period_named_in_the_question_is_read_when_asked(demo: Demo,
+                                                           client: TestClient) -> None:
+    rag = _rag(demo)
+
+    found = client.post("/v1/search", json={"question": "지난달 견적서",
+                                            "read_period": True}).json()
 
     assert rag.seen == [frozenset({"nov"})]
     assert found["period"]["said"] == "지난달" and found["period"]["kept"] is True

@@ -2173,7 +2173,7 @@ export interface components {
             until?: string | null;
             /**
              * Read Period
-             * @default true
+             * @default false
              */
             read_period: boolean;
         };
@@ -2456,7 +2456,7 @@ export interface components {
             until?: string | null;
             /**
              * Read Period
-             * @default true
+             * @default false
              */
             read_period: boolean;
         };

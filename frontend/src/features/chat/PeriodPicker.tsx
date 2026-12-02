@@ -1,5 +1,5 @@
-// The period a question is kept to, chosen beside a question box: read from the question (the
-// default), every date, the last days, or two days typed in.
+// The period a question is kept to, chosen beside a question box: every date (the default), the
+// last days, or two days typed in.
 import { useT } from '../../lib/i18n';
 import { LAST_DAYS, type PeriodChoice } from './period';
 
@@ -9,11 +9,10 @@ export function PeriodSelect({ value, onChange }: { value: PeriodChoice; onChang
     <select value={value.kind === 'last' ? `last${value.days}` : value.kind} aria-label={t('period')} title={t('periodTip')}
       onChange={(e) => {
         const v = e.target.value;
-        onChange(v === 'question' || v === 'all' ? { kind: v } : v === 'range' ? { kind: 'range', since: '', until: '' }
+        onChange(v === 'all' ? { kind: v } : v === 'range' ? { kind: 'range', since: '', until: '' }
           : { kind: 'last', days: Number(v.slice(4)) });
       }}
       className="shrink-0 rounded border border-line bg-subtle px-1 py-0.5 text-xs text-muted outline-none">
-      <option value="question">{t('periodQuestion')}</option>
       <option value="all">{t('periodAll')}</option>
       {LAST_DAYS.map((n) => <option key={n} value={`last${n}`}>{t('periodLast', n)}</option>)}
       <option value="range">{t('periodRange')}</option>

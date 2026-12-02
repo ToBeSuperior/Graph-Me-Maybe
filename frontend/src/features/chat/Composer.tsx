@@ -42,7 +42,7 @@ export function Composer({ scope, note, busy = false, compact = false, autoFocus
   const [text, setText] = useState('');
   const [k, setK] = useState(DEFAULT_K);
   const [over, setOver] = useState(false);
-  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'question' });
+  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'all' });
   const send = () => {
     if (!text.trim() || busy) return;
     onAsk(text.trim(), k, periodAsked(period));

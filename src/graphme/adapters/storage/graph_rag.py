@@ -816,10 +816,12 @@ class GraphRag:
         searched = standalone.strip() or question
         parts = _kept(written.queries, MAX_QUERIES)
         period = _period(written)
-        # One thing asked is searched as the question words it -- but without a period's words
-        # ("지난달"), which no passage holds: the period keeps the search to its days instead.
+        # One thing asked is searched as the question words it. A question naming a period is
+        # searched without its words ("지난달"), for when the period keeps the search to its
+        # days, and as written too: over every date, its words ("3분기") say what is asked.
         # The same queries in the documents' other languages: what full-text search matches.
         queries = tuple(dict.fromkeys((*(parts if len(parts) > 1 or period else (searched,)),
+                                       *((searched,) if period else ()),
                                        *_kept(written.translated, MAX_QUERIES * 2))))
         # A name is one the question writes: one copied off the samples names nothing asked.
         held = folded(f"{question}\n{searched}")

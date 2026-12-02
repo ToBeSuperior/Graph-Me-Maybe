@@ -178,11 +178,10 @@ holds is offered to be asked there. A chip's × takes it off.
 
 **The period.** Beside the box, **Period** keeps a question to documents of some dates -- a mail
 by when it was sent, a file by when it was last changed: the last week, month, 3 months or year,
-or two days chosen. Left at **from the question**, a period the question names is read from it
-by the same model call that turns the question into search queries, told the day it is asked
-("지난달", "최근 3개월", "2025년 3분기", "작년 연말쯤", "last week"; "최근" or "latest" alone is
-the last 30 days) -- no extra call -- and the turn says what it kept to, with **Search every date
-instead**. A period holding no document searches every date and says so.
+or two days chosen. Left at **All dates** (the default), every document is searched, and a
+period the question names ("3분기 영업이익", "지난달 회의") still steers it: the question is
+searched as written beside the queries made from it, and the answer keeps to the period asked.
+A chosen period holding no document searches every date and says so.
 
 **The answer.** Written from the documents found, in the question's language (English
 when the question has none — only numbers or codes). It starts collapsed to four lines. A `[file

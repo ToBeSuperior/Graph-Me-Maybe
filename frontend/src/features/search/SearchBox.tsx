@@ -30,7 +30,7 @@ export function SearchBox({ large = false, autoFocus = false }: { large?: boolea
   const ask = useAsk();
   const [text, setText] = useState('');
   const [k, setK] = useState(DEFAULT_K);
-  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'question' });
+  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'all' });
   const box = useRef<HTMLInputElement>(null);
   // ⌘K / Ctrl+K anywhere puts the cursor in the question box.
   useEffect(() => {
