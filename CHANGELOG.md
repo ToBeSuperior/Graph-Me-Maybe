@@ -5,6 +5,15 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-02
+
+### Fixed
+
+- A picture with no words of its own is sent beside its description in the passage, not at the
+  passage's top.
+- The answer is told that the pictures in its context are part of it, to read a value from a
+  chart, table or diagram the words leave out and cite the file it stands in.
+
 ## [0.2.12] - 2026-12-02
 
 ### Changed

@@ -610,7 +610,8 @@ class GraphRag:
                 if self._assets is not None and (
                         png := read_crop(picture["crop"], self._assets)) is not None:
                     held.append(Picture(picture["picture"], picture["anchor"] or "",
-                                        picture["label"] or "", png))
+                                        picture["label"] or "", png,
+                                        bool(picture.get("before"))))
             out.append(held)
         return out
 
@@ -1083,8 +1084,11 @@ _PICTURES = f"""COLLECT {{
                      WHEN r.{_CROP} IS NOT NULL THEN r
                      WHEN m.{_CROP} IS NOT NULL THEN m ELSE s END AS n
     WHERE n.{_CROP} IS NOT NULL AND n.meta_unshown IS NULL
+    OPTIONAL MATCH (c:{NODE_LABEL})-[:CAPTION_OF]->(n)
+    WITH at, m, n, head(collect(c.text)) AS caption
     RETURN {{picture: n.id, crop: n.{_CROP}, label: n.label,
-             anchor: coalesce(m.text, m.label)}} ORDER BY at
+             anchor: coalesce(m.text, caption, m.label),
+             before: m.text IS NULL AND caption IS NOT NULL}} ORDER BY at
   }} AS pictures"""
 """Every picture a passage holds, in its members' order: a member's own crop, the figure's
 for a part of one (whose own crop was let go), the region's for a piece of one (a strip of a
@@ -1103,6 +1107,7 @@ class Picture:
     anchor: str
     label: str
     png: bytes
+    before: bool = False
 
 
 def once(held: Sequence[Sequence[Picture]]) -> list[list[Picture]]:
@@ -1120,10 +1125,12 @@ def once(held: Sequence[Sequence[Picture]]) -> list[list[Picture]]:
 
 
 def in_place(text: str, pictures: Sequence[Picture], drawn: list[bytes]) -> str:
-    """`text` with each picture marked after the line its member's words end on, in order;
-    a member whose words are not found puts its picture where the last one went."""
+    """`text` with each picture marked where it stands, in order: after the line its member's
+    words end on, or before its caption's line for a picture with no words of its own (the
+    caption is what the text holds where it was). A picture whose words are not found goes
+    where the last one went."""
     lines = text.split("\n")
-    after: dict[int, list[Picture]] = {}
+    after: dict[int, list[Picture]] = {}  # -1: before the first line
     at = 0
     for picture in pictures:
         words = next((w.strip() for w in picture.anchor.split("\n") if w.strip()), "")[:80]
@@ -1131,13 +1138,21 @@ def in_place(text: str, pictures: Sequence[Picture], drawn: list[bytes]) -> str:
             found = next((i for i in range(at, len(lines)) if words in lines[i]), None)
             if found is not None:
                 at = found
+                if picture.before:
+                    after.setdefault(found - 1, []).append(picture)
+                    continue
         after.setdefault(at, []).append(picture)
     out: list[str] = []
-    for i, line in enumerate(lines):
-        out.append(line)
+
+    def mark(i: int) -> None:
         for picture in after.get(i, []):
             drawn.append(picture.png)
             out.append(f"[picture: {picture.label}]{PICTURE_MARK}")
+
+    mark(-1)
+    for i, line in enumerate(lines):
+        out.append(line)
+        mark(i)
     return "\n".join(out)
 
 
