@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from graphme.application.unit_placement import UnitPlacer
 from graphme.application.visual_crops import (
@@ -25,7 +25,7 @@ from graphme.application.visual_crops import (
     crop_box,
     put_crop,
 )
-from graphme.domain.enums import NodeType
+from graphme.domain.enums import EdgeType, NodeType
 from graphme.domain.models import ExtractedDocument, GraphNode, HierarchyFigureGroup
 from graphme.ports.storage import AssetStore
 
@@ -51,6 +51,7 @@ def widen_figures(
     nodes = {node.id: node for node in extracted.nodes}
     widened: dict[str, tuple[str, tuple[int, int, int, int]]] = {}
     part_of: dict[str, str] = {}
+    tables: dict[str, dict[str, float]] = {}  # a table figure -> each piece's top, to order rows
     for group in figures:
         figure = nodes.get(group.figure_id)
         page = page_of.get(group.figure_id)
@@ -104,6 +105,15 @@ def widen_figures(
         for member_id in members:
             part_of[member_id] = group.figure_id
         if table:
+            # Its tables and the words in its grid are its rows; a picture drawn with it
+            # stays a picture, a part of it.
+            tops = tables.setdefault(group.figure_id, {})
+            for node_id in (group.figure_id, *members):
+                unit = nodes[node_id]
+                if (unit.type in CONTAINER_TYPES or unit.type is NodeType.TEXT_CHUNK) and (
+                        at := crop_box(unit) or placer.box(unit)) is not None:
+                    tops[node_id] = at.y0
+        if table:
             # A table drawn with a band across it is measured as two tables with the
             # band's words standing between them. Once the page has said they are one
             # table, those words are its row -- the page named the tables and left the
@@ -119,13 +129,68 @@ def widen_figures(
                     and frame.contains(where)
                 ):
                     part_of[node.id] = group.figure_id
+                    tables[group.figure_id][node.id] = where.y0
     if not widened:
         return extracted
-    return extracted.model_copy(
+    reshaped = extracted.model_copy(
         update={
             "nodes": tuple(_reshaped(node, widened, part_of) for node in extracted.nodes)
         }
     )
+    for figure_id, tops in tables.items():
+        if figure_id in widened:
+            reshaped = one_table(reshaped, figure_id, sorted(tops, key=lambda n: tops[n]))
+    return reshaped
+
+
+def one_table(extracted: ExtractedDocument, table_id: str,
+              pieces: Sequence[str]) -> ExtractedDocument:
+    """The pieces the page says are one table, made that table: `pieces` in reading order
+    (the table among them), each table's rows and each line of words a row, one node. A table
+    is one node in the graph -- its pieces as nodes of their own read as separate tables, and
+    an answer holding the value asked for said the table was not in its context. What a piece
+    held, the table holds; a piece's own evidence goes with it."""
+    nodes = {node.id: node for node in extracted.nodes}
+    gone = {piece for piece in pieces if piece != table_id and piece in nodes}
+    if not gone:
+        return extracted
+    values = {item.node_id: item for item in extracted.evidence
+              if isinstance(item.data, dict) and "rows" in item.data}
+    rows: list[Any] = []
+    texts: list[str] = []
+    for piece in pieces:
+        node = nodes.get(piece)
+        if node is None:
+            continue
+        if piece in values:
+            rows += list(cast(dict[str, Any], values[piece].data)["rows"])
+        elif node.text:
+            rows.append([node.text])
+        if node.text:
+            texts.append(node.text)
+    table = nodes[table_id]
+    merged = table.model_copy(update={
+        "text": "\n".join(texts),
+        "metadata": {**table.metadata, "row_count": len(rows)},
+    })
+    evidence = tuple(
+        item.model_copy(update={"data": {**cast(dict[str, Any], item.data), "rows": rows}})
+        if item.node_id == table_id and item.node_id in values and item is values[table_id]
+        else item
+        for item in extracted.evidence if item.node_id not in gone)
+    edges = tuple(
+        edge.model_copy(update={"source_id": table_id, "id": f"{edge.id}>{table_id}"})
+        if edge.source_id in gone and edge.type is EdgeType.CONTAINS
+        else edge
+        for edge in extracted.edges
+        if edge.target_id not in gone and not (edge.source_id in gone
+                                               and edge.type is not EdgeType.CONTAINS))
+    return extracted.model_copy(update={
+        "nodes": tuple(merged if node.id == table_id else node
+                       for node in extracted.nodes if node.id not in gone),
+        "edges": edges,
+        "evidence": evidence,
+    })
 
 
 def _reshaped(

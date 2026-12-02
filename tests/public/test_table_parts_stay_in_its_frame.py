@@ -80,16 +80,17 @@ def _widen(*members: str) -> tuple[dict, list]:
         crop=crop,
         asset_store=_Store(),
     )
-    return {n.id: n.metadata.get("part_of_figure") for n in result.nodes}, cuts
+    return {n.id: n.metadata.get("part_of_figure", "") if n.id != "grid" else "grid"
+            for n in result.nodes}, cuts
 
 
 def test_a_heading_named_with_a_table_stays_outside_it_and_so_does_what_lies_between() -> None:
     parts, cuts = _widen("heading", "rows", "icon")
 
-    assert parts["heading"] is None
-    assert parts["summary"] is None
-    # The table's own pieces are still one table, with the band row between them.
-    assert parts["rows"] == "grid" and parts["band"] == "grid"
+    assert parts["heading"] == ""
+    assert parts["summary"] == ""
+    # The table's own pieces are one table, the band row between them: one node.
+    assert "rows" not in parts and "band" not in parts
     # A picture drawn over its edge is still drawn with it.
     assert parts["icon"] == "grid"
     # The crop reaches the icon, not the heading or the summary above it.

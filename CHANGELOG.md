@@ -5,6 +5,14 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-02
+
+### Fixed
+
+- A table is one node. A PDF table's header row written above its first rule is its first row,
+  not loose words after it; a table a rule splits into groups of rows on the same columns is
+  read as one; and pieces the page shows as one table are joined into it, rows in order.
+
 ## [0.2.13] - 2026-12-02
 
 ### Fixed

@@ -19,7 +19,7 @@ from graphme.adapters.extractors.pdf_scans import (
     readable,
     scan_dpi,
 )
-from graphme.adapters.extractors.pdf_tables import band_between, continued_tables
+from graphme.adapters.extractors.pdf_tables import band_between, continued_tables, touching
 from graphme.domain.enums import (
     DocumentFormat,
     EdgeType,
@@ -147,9 +147,35 @@ class _FoundTable:
     rows: tuple[tuple[Any, ...], ...]
 
     @classmethod
-    def of(cls, table: Any) -> _FoundTable:
-        return cls(tuple(table.bbox), tuple(table.cells),
-                   tuple(tuple(row.cells) for row in table.rows))
+    def of(cls, table: Any, page: Any = None) -> _FoundTable:
+        """The table as found -- with the header row the finder sees above its first rule as
+        its first row. A header set over a rule is not inside the table's frame, and read as
+        words beside it, it came after the rows as loose cells."""
+        bbox = tuple(table.bbox)
+        cells = tuple(table.cells)
+        rows = tuple(tuple(row.cells) for row in table.rows)
+        header = getattr(table, "header", None)
+        if (header is not None and header.external and any(header.cells)
+                and page is not None and _names_columns(page, header)):
+            hx0, hy0, hx1, hy1 = header.bbox
+            bbox = (min(bbox[0], hx0), min(bbox[1], hy0), max(bbox[2], hx1), max(bbox[3], hy1))
+            cells = (*header.cells, *cells)
+            rows = (tuple(header.cells), *rows)
+        return cls(bbox, cells, rows)
+
+
+def _names_columns(page: Any, header: Any) -> bool:
+    """Whether the line the finder takes for a table's header above its first rule names the
+    columns: words in at least two of its cells, none running across a column edge. The finder
+    offers whatever stands right above a table -- a sentence of the paragraph before it, the
+    report's name, a title -- and a line of running text crosses the edges a header is
+    written between."""
+    if sum(1 for name in header.names if (name or "").strip()) < 2:
+        return False
+    edges = sorted({float(cell[2]) for cell in header.cells if cell})[:-1]
+    return not any(
+        float(word[0]) < edge - 1 and float(word[2]) > edge + 1
+        for word in page.get_text("words", clip=header.bbox) for edge in edges)
 
 
 def table_cells(page: pymupdf.Page, table: _FoundTable) -> list[list[str | None]]:
@@ -551,23 +577,27 @@ class PDFExtractor:
     def _banded(
         self, units: list[_NativeUnit], page_width: float, page_height: float
     ) -> list[_NativeUnit]:
-        """The page's units with each table a band split rejoined (`band_between`): the
-        band becomes one of its rows."""
+        """The page's units with each table a band split rejoined (`band_between`), the band
+        one of its rows, and each table a rule between groups of rows split rejoined
+        (`touching`)."""
         while True:
             tables = [unit for unit in units if unit.type is NodeType.TABLE]
             found = next(((upper, band, lower)
                           for upper, lower in zip(tables, tables[1:], strict=False)
-                          if (band := band_between(upper, lower, units)) is not None), None)
+                          if (band := band_between(upper, lower, units)) is not None
+                          or touching(upper, lower, units)), None)
             if found is None:
                 return units
             upper, band, lower = found
-            rows = [*cast(dict[str, Any], upper.evidence_data)["rows"], [band.text or ""],
+            rows = [*cast(dict[str, Any], upper.evidence_data)["rows"],
+                    *([[band.text or ""]] if band is not None else []),
                     *cast(dict[str, Any], lower.evidence_data)["rows"]]
             bbox = (min(upper.bbox[0], lower.bbox[0]), upper.bbox[1],
                     max(upper.bbox[2], lower.bbox[2]), lower.bbox[3])
             joined = replace(
                 upper,
-                text="\n".join(filter(None, (upper.text, band.text, lower.text))),
+                text="\n".join(filter(None, (
+                    upper.text, band.text if band is not None else None, lower.text))),
                 bbox=bbox,
                 metadata={**upper.metadata, "row_count": len(rows),
                           "normalized_bbox": self._normalized_bbox(bbox, page_width, page_height)},
@@ -940,7 +970,7 @@ class PDFExtractor:
             if self._is_highlight(page, table):
                 continue  # its words stay in the paragraph they are part of
             if not self._is_layout_frame(table, page_width, page_height):
-                found.append(_FoundTable.of(table))
+                found.append(_FoundTable.of(table, page))
                 continue
             found.extend(self._opened(page, table, page_width, page_height, depth))
         return found

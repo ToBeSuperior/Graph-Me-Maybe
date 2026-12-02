@@ -51,7 +51,8 @@ def test_a_band_across_a_table_is_one_of_its_rows(tmp_path: Path) -> None:
     tables = [text for kind, text in units if kind is NodeType.TABLE]
     assert len(tables) == 1
     rows = tables[0].splitlines()
-    assert rows[2].startswith("P-102") and rows[3] == "Plant 2" and rows[4].startswith("P-200")
+    assert rows[2].startswith("P-102") and rows[4].startswith("P-200")
+    assert rows[3].split(" | ")[0] == "Plant 2"  # a row of its own, whatever cells follow it
     assert "Plant 2" not in [text for kind, text in units if kind is NodeType.TEXT_CHUNK]
 
 

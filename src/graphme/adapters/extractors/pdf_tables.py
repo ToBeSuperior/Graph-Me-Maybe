@@ -101,6 +101,23 @@ def band_between(
     return band if inside and one_line else None
 
 
+def touching(upper: Piece, lower: Piece, units: Sequence[Piece]) -> bool:
+    """Whether two tables are one drawn with a rule between groups of its rows: both on the
+    same columns, the lower one starting within a row of where the upper one ends, and
+    nothing between them. A rule set apart from the columns ends the finder's table, and the
+    next group of rows is found as a table of its own."""
+    if not _same_grid(upper, lower) or lower.bbox[1] < upper.bbox[3] - GRID_SLACK:
+        return False
+    rows = int(cast(int, upper.metadata.get("row_count") or 1))
+    row = (upper.bbox[3] - upper.bbox[1]) / max(1, rows)
+    if lower.bbox[1] - upper.bbox[3] > row + GRID_SLACK:
+        return False
+    return not any(unit is not upper and unit is not lower
+                   and unit.bbox[1] >= upper.bbox[3] - GRID_SLACK
+                   and unit.bbox[3] <= lower.bbox[1] + GRID_SLACK
+                   for unit in units)
+
+
 def _same_grid(one: Piece, other: Piece) -> bool:
     edges = [cast(list[float], unit.metadata.get("column_edges") or []) for unit in (one, other)]
     return bool(edges[0]) and len(edges[0]) == len(edges[1]) and all(
