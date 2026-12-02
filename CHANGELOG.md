@@ -5,6 +5,25 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-02
+
+### Changed
+
+- An answer is sent every picture of the passages it reads, each where it stands in the text,
+  instead of the first sixteen in rank order.
+- A picture is chosen, not deleted: the page reading says which pictures show something the
+  words do not, and only those are sent with an answer. Decoration stays in the graph and in the
+  preview, and the words printed on it stay searchable.
+- A photograph drawn as strips or tiles is kept and sent as one picture, which also stores less.
+
+### Fixed
+
+- A page of decorative strips no longer sends hundreds of pictures with one answer.
+- A scanned page stored as tiles is shown as the whole page.
+- Charts whose title is set as text are sent with the answer that finds them.
+
+Documents read before this version get these when they are read again.
+
 ## [0.2.11] - 2026-12-01
 
 ### Changed

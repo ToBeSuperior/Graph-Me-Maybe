@@ -177,6 +177,7 @@ class _ShortIdDecision(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     status: Literal["parent", "root", "unresolved", "drop"]
     parent: str | None = Field(default=None, min_length=1, max_length=200)
+    shows: bool | None = None
     confidence: float = Field(ge=0.0, le=1.0)
     rationale: str = Field(min_length=1, max_length=2000)
     """Read by nothing, and still asked: answered without it, the outline came out wrong more
@@ -452,6 +453,7 @@ class _ShortIdResult(BaseModel):
                     parent_id=parent_id,
                     confidence=decision.confidence,
                     rationale=decision.rationale,
+                    shows=decision.shows,
                 )
             )
         return HierarchyScopeResult(decisions=tuple(decisions))

@@ -8,7 +8,7 @@ every other edge -- and all native ownership -- exactly as the source stated it.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import Protocol
 
 from graphme.domain.enums import DocumentFormat, EdgeType, NodeType
@@ -50,6 +50,16 @@ class HierarchyScopeProvider(Protocol):
     ) -> HierarchyDerivation: ...
 
 
+def mark_unshown(extracted: ExtractedDocument, unshown: Collection[str]) -> ExtractedDocument:
+    """Each picture the outline did not choose marked `unshown`: kept in the graph, placed
+    and previewed, and not sent with an answer."""
+    if not unshown:
+        return extracted
+    return extracted.model_copy(update={"nodes": tuple(
+        node.model_copy(update={"metadata": {**node.metadata, "unshown": True}})
+        if node.id in unshown else node for node in extracted.nodes)})
+
+
 def note_unread_pages(
     extracted: ExtractedDocument, pages: tuple[int, ...]
 ) -> ExtractedDocument:
@@ -87,7 +97,8 @@ def apply_hierarchy_decisions(
     graph with its edges and evidence. A picture dropped takes the words printed on it: the
     page judged it from its crop, words and all, and a stamp on a header icon handed to the
     document read at its top on every page. (A band printed edge to edge, which once held the
-    cover's title, is a backdrop and holds nothing.) Anything else a dropped node owned is held
+    cover's title, is a backdrop and holds nothing.) A region dropped takes its pieces
+(`in_region`). Anything else a dropped node owned is held
     by its owner instead, and a part drawn in a dropped figure is no longer held by it. A unit
     the same answer placed under a dropped one reads at the root. A decision naming a node
     that is not in the document is refused rather than silently ignored.
@@ -104,6 +115,9 @@ def apply_hierarchy_decisions(
 
     dropped = dropped_subjects(decisions)
     dropped |= _printed_on(extracted, dropped)
+    # The pieces of a region are part of the thing that names it, and go with it.
+    dropped |= {node.id for node in extracted.nodes
+                if node.metadata.get("in_region") in dropped}
 
     replaced = {
         decision.subject_id: decision

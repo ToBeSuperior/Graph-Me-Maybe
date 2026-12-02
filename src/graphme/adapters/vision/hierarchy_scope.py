@@ -8,7 +8,7 @@ a parent link hands the model the answer it is being asked for.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
@@ -253,7 +253,7 @@ class RenderedHierarchyScopeProvider:
         self._progress.plan("outline", 1 + len(scopes) + max(0, len(scopes) - 1))
         document = extracted.document.content_hash
         by_index = {page.index: page for page in pages}
-        keys = {index: _key("outline", scope, by_index[index], found[2], nodes)
+        keys = {index: _key(OUTLINE_ASKED, scope, by_index[index], found[2], nodes)
                 for index, found in asked.items() if found is not None
                 for scope in (found[0],)}
         heads = self._headings(scopes, document)
@@ -295,6 +295,7 @@ class RenderedHierarchyScopeProvider:
                 (*too_many, *(index for index, _ in scopes if read.get(index) is None)))),
             pages_read=len(scopes) - len(reused),
             pages_reused=len(reused),
+            unshown=tuple(u for found in read.values() for u in unshown_of(found or ())),
         )
 
     def _headings(
@@ -436,7 +437,7 @@ class RenderedHierarchyScopeProvider:
                 tried.add(page.index)
                 try:
                     answered, kept = remembered(
-                        self._kept, _key("outline", scope, page, crops, nodes), _names(scope),
+                        self._kept, _key(OUTLINE_ASKED, scope, page, crops, nodes), _names(scope),
                         lambda: self._read(self._request(extracted, scope), shown.png, crops),
                         load=HierarchyScopeResult.model_validate,
                         dump=lambda found: _on_page(found, scope),
@@ -460,6 +461,7 @@ class RenderedHierarchyScopeProvider:
             unread_pages=tuple(index for index, found in results if found is None),
             pages_read=len(tried) - len(reused),
             pages_reused=len(reused),
+            unshown=tuple(u for _, found in results for u in unshown_of(found or ())),
         )
 
     def _asked(
@@ -508,7 +510,7 @@ class RenderedHierarchyScopeProvider:
             )
 
         if self._readings == 1:
-            return once()
+            return pictures_chosen(once(), pictured(request.units, crops or {}))
         with ThreadPoolExecutor(max_workers=self._readings) as pool:
             readings = tuple(task.result() for task in [
                 pool.submit(once) for _ in range(self._readings)
@@ -518,7 +520,7 @@ class RenderedHierarchyScopeProvider:
         compared = _kept if flowing else _stated
         if len({compared(reading, request) for reading in readings}) == 1:
             _log.info("%s: %d readings agreed", request.scope, len(readings))
-            return readings[0]
+            return pictures_chosen(readings[0], pictured(request.units, crops or {}))
         choice = self._vision.choose_hierarchy_scope(
             request=request, image=image, candidates=readings, unit_images=crops
         )
@@ -530,7 +532,8 @@ class RenderedHierarchyScopeProvider:
             choice.chosen,
             choice.rationale,
         )
-        return readings[choice.chosen - 1]
+        return pictures_chosen(readings[choice.chosen - 1],
+                               pictured(request.units, crops or {}))
 
     @staticmethod
     def _scope(
@@ -611,6 +614,37 @@ class RenderedHierarchyScopeProvider:
             outline_parents=carried.parents,
             outline_open=carried.open,
         )
+
+
+OUTLINE_ASKED = "outline, pictures chosen 2"
+"""The outline's question in a page's key: a page read before pictures were chosen is asked
+again, since its reading says nothing of which to show."""
+
+
+def pictured(units: Iterable[HierarchyUnit], crops: Mapping[str, bytes]) -> set[str]:
+    """The pictures a page is asked to choose among: each picture or chart read with its
+    crop. The words a figure is drawn around carry its crop too, but the figure pass already
+    found that figure, and it is shown as found."""
+    return {unit.id for unit in units
+            if unit.id in crops and unit.node_type in PICTURE_TYPES}
+
+
+def pictures_chosen(result: HierarchyScopeResult,
+                    pictured: Collection[str]) -> HierarchyScopeResult:
+    """A reading with every picture (a unit read with its crop) shown only where it was
+    chosen. A picture is never dropped: one dropped stands at the root, not chosen, and keeps
+    the words printed on it."""
+    return HierarchyScopeResult(decisions=tuple(
+        decision if decision.subject_id not in pictured
+        else decision.model_copy(update={"status": "root", "shows": False})
+        if decision.status == "drop"
+        else decision.model_copy(update={"shows": decision.shows is True})
+        for decision in result.decisions))
+
+
+def unshown_of(found: Iterable[HierarchyDecision]) -> tuple[str, ...]:
+    """The pictures a reading did not choose."""
+    return tuple(decision.subject_id for decision in found if decision.shows is False)
 
 
 def _names(scope: HierarchyScopeUnits) -> tuple[str, ...]:

@@ -313,6 +313,10 @@ class HierarchyDecision(DomainModel):
     parent_id: str | None = Field(default=None, min_length=1)
     confidence: Confidence
     rationale: str = Field(min_length=1, max_length=2000)
+    shows: bool | None = None
+    """For a unit read with its crop: whether the picture shows something a reader needs that
+    the words do not say. Only a picture chosen is sent with an answer; one not chosen stays
+    in the graph. None for a unit read without a crop."""
 
     @model_validator(mode="after")
     def validate_parent_status(self) -> HierarchyDecision:
@@ -357,6 +361,8 @@ class HierarchyDerivation(DomainModel):
     """Pages whose outline the model was asked for."""
     pages_reused: int = 0
     """Pages that did not change, whose outline was kept from an earlier reading."""
+    unshown: tuple[str, ...] = ()
+    """Pictures read with their crop and not chosen (`HierarchyDecision.shows`)."""
 
 
 class JoinPlace(DomainModel):

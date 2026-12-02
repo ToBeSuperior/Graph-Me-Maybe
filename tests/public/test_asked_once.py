@@ -1,5 +1,5 @@
 """What one question costs over several workspaces: its words embedded once, its split asked
-once, and the pictures an answer is sent taken by how the passages they came with ranked.
+once, and each passage's pictures sent with it, in the order the passages ranked.
 Invented questions and passages only; no model or Neo4j is reached."""
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from neo4j_graphrag.types import RetrieverResultItem
 from graphme.adapters.chat import Endpoint
 from graphme.adapters.embedding import OpenAIBatchEmbeddings
 from graphme.adapters.storage.graph_rag import (
-    ANSWER_PICTURES,
     GraphRag,
+    Picture,
     ask_across,
     one_search,
 )
@@ -74,19 +74,19 @@ def test_two_workspaces_asked_the_same_question_split_it_once() -> None:
 class _Reader:
     """A workspace's reader whose passages each hold the pictures named in `held`."""
 
-    def __init__(self, held: dict[str, int]) -> None:
+    def __init__(self, held: dict[str, list[str]]) -> None:
         self.held = held
-        self.sent: list[tuple[str, bytes]] = []
+        self.sent: list[list[Picture]] = []
 
-    def pictures(self, items: list[RetrieverResultItem]) -> list[list[tuple[str, bytes]]]:
-        return [[(f"{i.metadata['id']} picture {n}", b"png")  # type: ignore[index]
-                 for n in range(self.held[i.metadata["id"]])] for i in items]  # type: ignore[index]
+    def pictures(self, items: list[RetrieverResultItem]) -> list[list[Picture]]:
+        return [[Picture(name, "", name, b"png") for name in self.held[i.metadata["id"]]]  # type: ignore[index]
+                for i in items]
 
     _check_answers = False
     written = GraphRag.written
     _link_discount = 0.85  # what `written` ranks linked documents with (`promoted`)
 
-    def answered(self, question: str, items: Any, pictures: list[tuple[str, bytes]],
+    def answered(self, question: str, items: Any, pictures: list[list[Picture]],
                  history: Any = ()) -> str:
         self.sent = pictures
         return "invented answer"
@@ -98,17 +98,18 @@ def _item(passage: str, document: str) -> RetrieverResultItem:
         "members": [], "linked": [], "modified": None, "origin": None})
 
 
-def test_an_answers_pictures_follow_how_their_passages_ranked_not_the_workspaces() -> None:
-    first = _Reader({"a:0": 0, "a:1": ANSWER_PICTURES})
-    second = _Reader({"b:0": 1})
+def test_each_passage_keeps_its_own_pictures_in_the_order_passages_ranked() -> None:
+    first = _Reader({"a:0": [], "a:1": ["pump", "valve", "gauge"]})
+    second = _Reader({"b:0": ["valve 2", "pump"]})
 
     ask_across([("first", first, [_item("a:0", "memo"), _item("a:1", "memo")]),  # type: ignore[list-item]
                  ("second", second, [_item("b:0", "spec")])],  # type: ignore[list-item]
                 "invented", 2, rrf_k=60)
 
-    # Fused: a:0, b:0, a:1 -- the second workspace's picture goes ahead of a:1's.
-    assert first.sent[0] == ("b:0 picture 0", b"png")
-    assert len(first.sent) == ANSWER_PICTURES
+    # Fused: a:0, b:0, a:1. Every picture goes with its passage, none left out for a count,
+    # and a picture an earlier passage already showed is not sent twice.
+    assert [[p.id for p in held] for held in first.sent] == [
+        [], ["valve 2", "pump"], ["valve", "gauge"]]
 
 
 class _Retriever:

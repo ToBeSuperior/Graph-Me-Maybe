@@ -344,6 +344,15 @@ def bind_page_visuals(
             # same way a picture owns what its own rectangle covers.
             box = grown_by_ink(box, ink, slack=TOUCH_SLACK_PIXELS)
         placed.append(_Placed(node, box))
+    if len(scans) > 1:
+        # A scan the file stores in tiles is still one page: the tile its words name is cut
+        # to the whole of it, and the other tiles are no picture of their own.
+        named = {node.metadata.get("scan_of") for node in members}
+        lead = next((node_id for node_id in scans if node_id in named), next(iter(scans)))
+        whole = next(iter(scans.values()))
+        for box in scans.values():
+            whole = whole.union(box)
+        scans = {lead: whole}
     borders = _borders(placed)
     background |= borders
     placed = [item for item in placed if item.node.id not in borders]
@@ -372,13 +381,16 @@ def bind_page_visuals(
     )
     owner: dict[str, str] = {}
     counts: dict[str, int] = {}
-    # Every piece keeps a crop of itself, so a single photograph can still be retrieved;
-    # the region's own box goes to the unit that names it.
+    # The region's own box goes to the unit that names it. A piece of a picture keeps no crop
+    # of its own: the region shows it. A picture in a table keeps its crop, since a table read
+    # from its words has each picture in it described on its own.
     for region in regions:
         boxes[region.lead_id] = region.box
         for member_id in region.member_ids:
             if member_id != region.lead_id:
                 owner[member_id] = region.lead_id
+                if region.kind == "drawing":
+                    boxes.pop(member_id, None)
         if region.drawing_count > 1 or (
             region.kind == "drawing" and region.drawing_count
         ):
@@ -410,6 +422,9 @@ def bind_page_visuals(
                     CROP_ASSET_KEY: crops[node.id][0],
                     "crop_bbox": list(crops[node.id][1]),
                     "crop_page_index": getattr(page, "index", None),
+                    # A piece of a region keeps a crop of itself, and names the region a
+                    # reader shows in its place, once.
+                    **({"in_region": owner[node.id]} if node.id in owner else {}),
                     **(
                         {"picture_count": counts[node.id]}
                         if node.id in counts
@@ -423,6 +438,9 @@ def bind_page_visuals(
         # so nothing downstream reads it as a thing on the page.
         else node.model_copy(update={"metadata": {**node.metadata, "background": True}})
         if node.id in background
+        # A piece of a picture, cut with the region that shows it.
+        else node.model_copy(update={"metadata": {**node.metadata, "in_region": owner[node.id]}})
+        if node.id in owner
         else node
         for node in extracted.nodes
     )

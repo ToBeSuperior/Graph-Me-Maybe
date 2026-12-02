@@ -234,6 +234,46 @@ def test_a_scan_smaller_than_the_page_does_not_take_the_words_read_off_it() -> N
     assert kept.metadata["background"] is True
 
 
+def test_a_scan_drawn_in_tiles_is_one_picture() -> None:
+    # A scan the file stores as a grid of tiles is still one page: the tile its words name
+    # is cut to the whole scan, and no tile is a picture of its own beside it.
+    tiles = {f"t{row}{col}": PixelBox(col * 500, row * 700, (col + 1) * 500, (row + 1) * 700)
+             for row in range(2) for col in range(2)}
+    boxes = {**tiles, "line": PixelBox(80, 80, 900, 130)}
+    where = SourceLocator(file_name="r", label="r", page=1)
+    pieces = [GraphNode(id=k, document_id="d", type=NodeType.IMAGE, label=k, locator=where,
+                        retrievable=False, metadata={"background": True}) for k in tiles]
+    line = GraphNode(id="line", document_id="d", type=NodeType.TEXT_CHUNK, label="line",
+                     text="line", locator=where, retrievable=False,
+                     metadata={"scan_of": "t00"})
+    root = GraphNode(id="d", document_id="d", type=NodeType.DOCUMENT, label="r",
+                     locator=where, retrievable=False)
+    extracted = ExtractedDocument(
+        document=DocumentRecord(id="d", file_name="r", content_hash="b" * 64,
+                                format=DocumentFormat.PDF, size_bytes=1,
+                                source_path=Path("r")),
+        nodes=(root, *pieces, line),
+        edges=tuple(GraphEdge(id=f"c-{n.id}", document_id="d", source_id="d",
+                              target_id=n.id, type=EdgeType.CONTAINS) for n in (*pieces, line)),
+        evidence=(),
+    )
+
+    class _Placer:
+        def box(self, node: GraphNode) -> PixelBox | None:
+            return boxes.get(node.id)
+
+    cut: list[tuple[int, int, int, int]] = []
+    bound = bind_page_visuals(extracted, page=_Page(), members=(*pieces, line),
+                              placer=_Placer(), asset_store=_Store(),
+                              crop=lambda box: cut.append(box) or b"png")  # type: ignore[func-returns-value]
+
+    assert cut == [(0, 0, 1000, 1400)]
+    cropped = {n.id: n.metadata["crop_bbox"] for n in bound.nodes
+               if CROP_ASSET_KEY in n.metadata}
+    assert cropped == {"t00": [0, 0, 1000, 1400]}
+    assert all(n.metadata.get("background") for n in bound.nodes if n.id in tiles)
+
+
 class _Captioner:
     def __init__(self) -> None:
         self.asked: list[tuple[str, ...]] = []

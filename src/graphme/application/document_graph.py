@@ -27,6 +27,7 @@ from graphme.application.hierarchy_decisions import (
     apply_hierarchy_decisions,
     dropped_subjects,
     figure_part_decisions,
+    mark_unshown,
     note_unread_pages,
 )
 from graphme.application.page_enrichment import PageEnricher
@@ -170,13 +171,13 @@ class DocumentGraphBuilder:
             # The content the readings were named under: a print is held as its original.
             "read_as": extracted.document.content_hash}})
         extracted = extracted.model_copy(update={"document": record})
-        return note_unread_pages(
+        return mark_unshown(note_unread_pages(
             apply_hierarchy_decisions(
                 extracted, (*derived.decisions, *figure_part_decisions(
                     extracted, dropped_subjects(derived.decisions)))
             ),
             derived.unread_pages,
-        ).validate_canonical_semantic_graph()
+        ), frozenset(derived.unshown)).validate_canonical_semantic_graph()
 
     def enrich(
         self,

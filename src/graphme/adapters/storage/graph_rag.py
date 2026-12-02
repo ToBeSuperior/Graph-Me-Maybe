@@ -120,13 +120,6 @@ of them, and a few more than LINKED_DOCUMENTS leave room for one whose best pass
 nearer than its whole."""
 SAMPLED_DOCUMENTS = 200
 """Documents a passage each is taken from to see which languages the space is written in."""
-ANSWER_PICTURES = 16
-"""Most crops one answer is sent: about two a passage it reads. A passage of a slide
-full of icons would otherwise send each of them."""
-PICTURES_FOLLOW = (
-    "\n\nThe tables, pictures and charts the context describes follow, each named by the file "
-    "it is in. Read them where the description leaves something out, and cite their file."
-)
 MAX_DOCUMENTS = 20
 """Most documents a question may ask to find."""
 PASSAGES_PER_DOCUMENT = 5
@@ -245,15 +238,14 @@ def ask_across(read: Sequence[tuple[str, GraphRag, Sequence[RetrieverResultItem]
     walked = filled(ranked, collected(ranked, documents))
     kept = walked[: len(within_budget([p["item"] for p in walked]))]
     items = [p["item"] for p in kept]
-    # each workspace's pictures read from its own scope, then taken in the fused order
-    held: list[list[tuple[str, bytes]]] = [[] for _ in kept]
+    # each passage's pictures read from its own workspace's store
+    held: list[list[Picture]] = [[] for _ in kept]
     for ws, rag, _ in read:
         if mine := [at for at, p in enumerate(kept) if p["ws"] == ws]:
             for at, theirs in zip(mine, rag.pictures([kept[at]["item"] for at in mine]),
                                   strict=True):
                 held[at] = theirs
-    pictures = [picture for each in held for picture in each][:ANSWER_PICTURES]
-    return read[0][1].written(question, items, pictures, history, shown=shown)
+    return read[0][1].written(question, items, once(held), history, shown=shown)
 
 
 def filled(ranked: Sequence[Any], taken: Sequence[Any]) -> list[Any]:
@@ -555,11 +547,10 @@ class GraphRag:
                                      only=only, exclude=exclude))
         # A graph_chunk holding a table, a picture or a chart says it in words a model wrote
         # once; the picture goes too, so the answer reads it, not the description.
-        pictures = [picture for each in self.pictures(items) for picture in each]
-        return self.written(question, items, pictures, history, shown=shown)
+        return self.written(question, items, once(self.pictures(items)), history, shown=shown)
 
     def written(self, question: str, items: Sequence[RetrieverResultItem],
-                pictures: Sequence[tuple[str, bytes]],
+                pictures: Sequence[Sequence[Picture]],
                 history: Sequence[Turn] = (), *,
                 shown: Callable[[GraphAnswer], None] | None = None) -> GraphAnswer:
         """The answer (`answered`) with its sources, and its claims checked when that is on
@@ -590,51 +581,38 @@ class GraphRag:
         return [_item(record) for record in _once(found, family=family)]
 
     def answered(self, question: str, items: Sequence[RetrieverResultItem],
-                 pictures: Sequence[tuple[str, bytes]], history: Sequence[Turn] = ()) -> str:
-        """The answer written from `items` and the pictures they hold."""
+                 pictures: Sequence[Sequence[Picture]], history: Sequence[Turn] = ()) -> str:
+        """The answer written from `items`, each passage's pictures where they stand in it."""
         if not items:
             # Nothing near the question: no passage to answer from, and no model call for it.
             return _nothing_found(question)
-        prompt = _prompt(question, "\n".join(item.content for item in items), history)
-        content: list[dict[str, Any]] = [
-            {"type": "text", "text": prompt + (PICTURES_FOLLOW if pictures else "")}]
-        for label, png in pictures:
-            content += [{"type": "text", "text": label}, image_part(png)]
+        drawn: list[bytes] = []
+        context = "\n".join(
+            in_place(str(item.content), held, drawn)
+            for item, held in zip(items, [*pictures, *[[]] * len(items)], strict=False))
+        prompt = _prompt(question, context, history)
+        content: list[dict[str, Any]] = []
+        for at, text in enumerate(prompt.split(PICTURE_MARK)):
+            if at:
+                content.append(image_part(drawn[at - 1]))
+            if text:
+                content.append({"type": "text", "text": text})
         return self._complete(system=SYSTEM, content=content)
 
-    def pictures(self, items: Sequence[RetrieverResultItem]) -> list[list[tuple[str, bytes]]]:
-        """The crops of the tables, pictures and charts the found passages hold, and the scans
-        their words were read off, each under the first passage holding it, in the order the
-        passages were found, each named by its file and label -- at most ANSWER_PICTURES of
-        them in all."""
-        pictures: list[list[tuple[str, bytes]]] = [[] for _ in items]
-        if self._assets is None or not items:
-            return pictures
-        first: dict[str, int] = {}
-        for at, item in enumerate(items):
-            for member in (item.metadata or {}).get("members", []):
-                first.setdefault(member, at)
-        records, _, _ = self._query(
-            _PICTURES, ids=list(first), key=f"meta_{CROP_ASSET_KEY}",
-            routing_=neo4j.RoutingControl.READ,
-        )
-        by_id = {record["id"]: record for record in records}
-        sent: set[str] = set()
-        taken = 0
-        for member, at in first.items():
-            record = by_id.get(member)
-            if record is None or record["picture"] in sent:
-                continue
-            sent.add(record["picture"])
-            # A crop not kept is a picture the passage's words still describe.
-            if (png := read_crop(record["crop"], self._assets)) is None:
-                continue
-            named = shown_name(_composed(record["file"]))
-            pictures[at].append((f"Picture in [{named}]: {record['label']}", png))
-            taken += 1
-            if taken == ANSWER_PICTURES:
-                break
-        return pictures
+    def pictures(self, items: Sequence[RetrieverResultItem]) -> list[list[Picture]]:
+        """Each passage's pictures (`_retrieval_query`), read from this space's store, in the
+        order they stand in it; a crop not kept is a picture the passage's words still
+        describe."""
+        out: list[list[Picture]] = []
+        for item in items:
+            held: list[Picture] = []
+            for picture in (item.metadata or {}).get("pictures") or []:
+                if self._assets is not None and (
+                        png := read_crop(picture["crop"], self._assets)) is not None:
+                    held.append(Picture(picture["picture"], picture["anchor"] or "",
+                                        picture["label"] or "", png))
+            out.append(held)
+        return out
 
     def find(self, question: str, *, documents: int, history: Sequence[Turn] = (),
              only: frozenset[str] | None = None,
@@ -955,7 +933,8 @@ class GraphRag:
                           RETURN {{sender: m.meta_mail_from, date: m.meta_mail_date,
                                   subject: m.meta_mail_subject}} }} AS carriers,
                COLLECT {{ MATCH (chunk)-[:COVERS]->(u) WHERE u.meta_page IS NOT NULL
-                          RETURN DISTINCT u.meta_page ORDER BY u.meta_page }} AS pages
+                          RETURN DISTINCT u.meta_page ORDER BY u.meta_page }} AS pages,
+               {_PICTURES}
         """
 
     def _links_query(self) -> str:
@@ -1093,23 +1072,73 @@ def _checked(documents: int) -> None:
         raise ValueError(f"documents must be between 1 and {MAX_DOCUMENTS}, not {documents}")
 
 
-_PICTURES = f"""
-MATCH (m:{NODE_LABEL}) WHERE m.id IN $ids
-OPTIONAL MATCH (s:{NODE_LABEL} {{id: m.meta_scan_of}})
-OPTIONAL MATCH (f:{NODE_LABEL} {{id: m.meta_part_of_figure}})
-WITH m, CASE WHEN f IS NOT NULL AND f[$key] IS NOT NULL THEN f
-             WHEN (m:Table OR m:PivotTable OR m:Chart OR m:Image) AND m[$key] IS NOT NULL
-                  AND m.meta_background IS NULL
-             THEN m ELSE s END AS n
-WHERE n IS NOT NULL AND (n:Table OR n:PivotTable OR n:Chart OR n:Image) AND n[$key] IS NOT NULL
-MATCH (d:Document {{id: n.document_id}})
-RETURN m.id AS id, n.id AS picture, n.label AS label, n[$key] AS crop, d.file_name AS file
-"""
-"""Which of a passage's members are pictures with a stored crop (`VISUAL_TYPES`) -- a table
-or a chart read off a scan by its own crop -- and for words read off a scan, the scan they were
-read from. A scan is sent as what words were read off, never as a member of its own. A part of
-a figure is sent as the figure: its crop holds every part, and each part's own crop again took
-a place of ANSWER_PICTURES for something already shown."""
+_CROP = f"meta_{CROP_ASSET_KEY}"
+_PICTURES = f"""COLLECT {{
+    UNWIND range(0, size(coalesce(chunk.members, [])) - 1) AS at
+    MATCH (m:{NODE_LABEL} {{id: chunk.members[at]}})
+    OPTIONAL MATCH (f:{NODE_LABEL} {{id: m.meta_part_of_figure}})
+    OPTIONAL MATCH (r:{NODE_LABEL} {{id: m.meta_in_region}})
+    OPTIONAL MATCH (s:{NODE_LABEL} {{id: m.meta_scan_of}})
+    WITH at, m, CASE WHEN f.{_CROP} IS NOT NULL THEN f
+                     WHEN r.{_CROP} IS NOT NULL THEN r
+                     WHEN m.{_CROP} IS NOT NULL THEN m ELSE s END AS n
+    WHERE n.{_CROP} IS NOT NULL AND n.meta_unshown IS NULL
+    RETURN {{picture: n.id, crop: n.{_CROP}, label: n.label,
+             anchor: coalesce(m.text, m.label)}} ORDER BY at
+  }} AS pictures"""
+"""Every picture a passage holds, in its members' order: a member's own crop, the figure's
+for a part of one (whose own crop was let go), the region's for a piece of one (a strip of a
+photograph shows the photograph), the scan's for words read off one. A picture the outline did
+not choose (`unshown`) is decoration and is not sent; every other one is: a passage is what it
+says and what it shows."""
+
+PICTURE_MARK = "\x00picture\x00"
+"""Where a picture stands in the context, cut out of the text when the request is made."""
+
+
+@dataclass(frozen=True, slots=True)
+class Picture:
+    """A picture a passage holds: which, the words of the member it stands with, its label."""
+    id: str
+    anchor: str
+    label: str
+    png: bytes
+
+
+def once(held: Sequence[Sequence[Picture]]) -> list[list[Picture]]:
+    """Each passage's pictures, one already shown by an earlier passage left out."""
+    seen: set[str] = set()
+    out: list[list[Picture]] = []
+    for pictures in held:
+        mine: list[Picture] = []
+        for picture in pictures:
+            if picture.id not in seen:
+                seen.add(picture.id)
+                mine.append(picture)
+        out.append(mine)
+    return out
+
+
+def in_place(text: str, pictures: Sequence[Picture], drawn: list[bytes]) -> str:
+    """`text` with each picture marked after the line its member's words end on, in order;
+    a member whose words are not found puts its picture where the last one went."""
+    lines = text.split("\n")
+    after: dict[int, list[Picture]] = {}
+    at = 0
+    for picture in pictures:
+        words = next((w.strip() for w in picture.anchor.split("\n") if w.strip()), "")[:80]
+        if words:
+            found = next((i for i in range(at, len(lines)) if words in lines[i]), None)
+            if found is not None:
+                at = found
+        after.setdefault(at, []).append(picture)
+    out: list[str] = []
+    for i, line in enumerate(lines):
+        out.append(line)
+        for picture in after.get(i, []):
+            drawn.append(picture.png)
+            out.append(f"[picture: {picture.label}]{PICTURE_MARK}")
+    return "\n".join(out)
 
 
 def _item(record: neo4j.Record) -> RetrieverResultItem:
@@ -1141,6 +1170,7 @@ def _item(record: neo4j.Record) -> RetrieverResultItem:
             "document_id": record["document_id"],
             "file": files[record["document_id"]],
             "members": record["members"],
+            "pictures": record.get("pictures") or [],
             "linked": linked,
             "modified": record["modified"],
             "origin": mail_origin(record),
@@ -1211,6 +1241,7 @@ def _source(item: RetrieverResultItem) -> GraphSource:
     found = dict(item.metadata or {})
     found.pop("named", None)  # read by `promoted` through `_named_in`
     found.pop("closeness", None)  # and through `_closeness_in`
+    found.pop("pictures", None)  # sent with the answer (`answered`), not a source's
     linked = [
         LinkedDocument(
             document_id=doc["document_id"], file=doc["file"], hop=doc["hop"], via=doc["via"],
