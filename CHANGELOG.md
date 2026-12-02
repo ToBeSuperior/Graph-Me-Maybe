@@ -5,6 +5,16 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-02
+
+### Changed
+
+- A question searches every date by default, and the period picker opens on All dates. A period
+  the question names ("3분기 영업이익", "last month") no longer keeps the search to documents
+  saved then: the question is searched as written beside the queries made without the period's
+  words, so the period still steers what is found. A period chosen in the picker keeps the
+  search to its days as before.
+
 ## [0.2.14] - 2026-12-02
 
 ### Fixed
