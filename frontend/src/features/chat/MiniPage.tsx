@@ -6,13 +6,14 @@
 import { ExternalLink, MessagesSquare, Pin, PinOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { errorText } from '../../api/client';
+import { api, call, errorText } from '../../api/client';
 import { Button, Empty, Skeleton, Spinner } from '../../components/ui';
 import { WindowControls, useWindowChrome } from '../../components/WindowControls';
 import { useT } from '../../lib/i18n';
 import { cn } from '../../lib/format';
-import { useWorkspaces } from '../../lib/queries';
+import { UNIVERSE, useWorkspaces } from '../../lib/queries';
 import { Composer } from './Composer';
+import { ThreadMenu } from './ThreadList';
 import { Turn } from './Turn';
 import { useConversation } from './useConversation';
 
@@ -52,7 +53,7 @@ export function MiniPage({ id }: { id: string }) {
   const [opacity, setOpacity] = useState(100);
   useEffect(() => { void bridge?.opacity?.().then((v) => setOpacity(Math.round(v * 100))).catch(() => {}); }, [bridge]);
   const chat = useConversation(id, { openThere: (made) => navigate(`/mini/${made}`, { state: { scoped: true } }) });
-  const { thread, build, kept, here, stamp, dropped: scoped, queued, end, all, running, askNow } = chat;
+  const { thread, build, kept, stamp, dropped: scoped, queued, end, all, running, askNow } = chat;
 
   // The picked files, asked once the conversation and the workspaces are known: built first
   // when no graph holds them. Only the first conversation does it -- one begun for the files
@@ -70,6 +71,13 @@ export function MiniPage({ id }: { id: string }) {
     setPinned(on);
     void bridge?.pin(on);
   };
+  // Another workspace chosen: a new conversation there, in this same window.
+  const switchTo = async (workspace: string) => {
+    const made = await call(api.POST('/v1/threads', { body: { scope: null, workspace } }));
+    navigate(`/mini/${made.id}`, { state: { scoped: true } });
+  };
+  const choices = workspaces.data?.items ?? [];
+  const newHere = () => { void switchTo(kept?.workspace ?? workspaces.data?.active ?? 'default').catch(() => {}); };
   const openMain = useCallback(() => {
     if (bridge) void bridge.open_main(id);
     else window.open(`/c/${id}`, '_blank', 'noopener');
@@ -84,7 +92,7 @@ export function MiniPage({ id }: { id: string }) {
   }
 
   const groups = [...new Set(scoped.elsewhere.map((e) => e.workspace))];
-  const note = (scoped.waiting || queued || groups.length || !here) && (
+  const note = (scoped.waiting || queued || groups.length || !chat.askedHere) && (
     <div className="flex flex-col gap-1">
       {scoped.waiting && <span role="status" className="inline-flex items-center gap-1.5"><Spinner className="size-3.5 shrink-0 text-accent" />{build && build.total ? t('scopeBuilding', build.done, build.total) : t('scopePreparing')}{queued && ` · ${t('askWhenReady')}`}</span>}
       {groups.map((ws) => (
@@ -93,7 +101,7 @@ export function MiniPage({ id }: { id: string }) {
           <button type="button" className="font-medium text-accent-fg hover:underline" onClick={() => scoped.askThere(ws)}>{t('askThere')}</button>
         </span>
       ))}
-      {kept && !here && <span>{t('threadWorkspace', chat.shownWorkspace(kept.workspace))}</span>}
+      {kept && !chat.askedHere && <span>{t('threadWorkspace', chat.shownWorkspace(kept.workspace))}</span>}
     </div>
   );
 
@@ -101,7 +109,16 @@ export function MiniPage({ id }: { id: string }) {
     <div className="flex h-dvh flex-col bg-bg text-fg">
       {/* On Windows the header is the window's title bar (graphme/window_chrome.py): dragged to move it. */}
       <header className={cn('flex items-center gap-1 border-b border-line px-3', chrome ? 'app-drag h-12 select-none' : 'py-1.5')}>
+        <div className="app-no-drag"><ThreadMenu small to={(made) => `/mini/${made}`} onNew={newHere} /></div>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{kept?.title || 'Graph-Me-Maybe'}</span>
+        {kept && choices.length > 0 && (
+          <select aria-label={t('miniWorkspace')} title={t('miniWorkspace')} value={kept.workspace}
+            className="app-no-drag h-7 max-w-28 truncate rounded-md border border-line bg-panel px-1.5 text-xs text-muted hover:text-fg"
+            onChange={(e) => { void switchTo(e.target.value).catch(() => {}); }}>
+            <option value={UNIVERSE}>{workspaces.data?.default === UNIVERSE ? t('defaultMark', t('universe')) : t('universe')}</option>
+            {choices.map((w) => <option key={w.id} value={w.id}>{workspaces.data?.default === w.id ? t('defaultMark', w.name) : w.name}</option>)}
+          </select>
+        )}
         <div className="app-no-drag flex items-center gap-1">
           {bridge && (
             <Button size="sm" variant="ghost" aria-pressed={pinned} aria-label={t('pinOnTop')} title={t('pinOnTop')} onClick={pin}>
@@ -139,6 +156,7 @@ export function MiniPage({ id }: { id: string }) {
           onAsk={chat.askBox}
           onRemove={chat.removeScope}
           onDrop={scoped.drop}
+          onPick={scoped.pick}
         />
       </div>
     </div>

@@ -4,7 +4,7 @@ import type { Page, Route } from '@playwright/test';
 
 type Kind = 'box' | 'google' | 'onedrive' | 'dropbox' | 'icloud' | 'synology';
 
-interface Fake { found: Record<Kind, boolean>; workspaces: { active: string; mcp_enabled: boolean; mcp_changes: boolean; items: { id: string; name: string; mcp: boolean }[] }; opened: string[]; originals: string[]; deletedWorkspaces: string[]; connected: Record<Kind, boolean>; boxDrive: string[][]; box: { configured: boolean; connected: boolean; picked: Record<string, string>[]; built: number }; searchModels: Record<string, unknown>[]; installed: string[]; removed: string[]; reset: number; asked: string[]; answered: number; topK: number[]; saved: Record<string, string>[]; cancelled: string[]; refused: number; uploaded: string[]; built: string[][]; starting: number; threads: Record<string, FakeThread>; turns: { question: string; only: string[] | null; exclude: string[] | null; documents: number | null; stamp: string | null; period?: Record<string, unknown> }[]; scoped: string[][]; mail: { accounts: Record<string, unknown>[]; connected: Record<string, unknown>[]; read: unknown[]; earlier: number; left: string[]; thunderbird: { installed: boolean; running: boolean; opened: number; error?: string | null; accounts: { directory: string; address: string; connected: boolean }[] }; login: boolean[] }; watch: Record<string, unknown>[]; watchBuilt: string[]; watchFolders: { path: string; kind: string }[]; deletedDocs: string[]; ungrouped: string[] }
+interface Fake { found: Record<Kind, boolean>; workspaces: { active: string; default?: string; universe?: boolean; mcp_enabled: boolean; mcp_changes: boolean; items: { id: string; name: string; mcp: boolean }[] }; opened: string[]; originals: string[]; deletedWorkspaces: string[]; connected: Record<Kind, boolean>; boxDrive: string[][]; box: { configured: boolean; connected: boolean; picked: Record<string, string>[]; built: number }; searchModels: Record<string, unknown>[]; installed: string[]; removed: string[]; reset: number; asked: string[]; answered: number; topK: number[]; saved: Record<string, string>[]; cancelled: string[]; refused: number; uploaded: string[]; built: string[][]; starting: number; threads: Record<string, FakeThread>; turns: { question: string; only: string[] | null; exclude: string[] | null; documents: number | null; stamp: string | null; period?: Record<string, unknown> }[]; scoped: string[][]; mail: { accounts: Record<string, unknown>[]; connected: Record<string, unknown>[]; read: unknown[]; earlier: number; left: string[]; thunderbird: { installed: boolean; running: boolean; opened: number; error?: string | null; accounts: { directory: string; address: string; connected: boolean }[] }; login: boolean[] }; watch: Record<string, unknown>[]; watchBuilt: string[]; watchFolders: { path: string; kind: string }[]; deletedDocs: string[]; ungrouped: string[]; minis: Record<string, unknown>[] }
 
 
 /** A conversation as the server keeps it. */
@@ -49,7 +49,7 @@ export async function fakeApi(page: Page,
     found: { box: boxDrive, google: googleDrive, onedrive: oneDrive, dropbox: dropbox, icloud: false, synology: false }, opened: [], originals: [], deletedWorkspaces: [],
     connected: { box: false, google: false, onedrive: false, dropbox: false, icloud: false, synology: false }, boxDrive: [], box: { configured: box, connected: box, picked: [], built: 0 },
     installed: [], removed: [], reset: 0, asked: [], answered: 0, topK: [], saved: [], cancelled: [], refused: 0,
-    uploaded: [], built: [], starting, threads: {}, turns: [], scoped: [], mail: { accounts: [], connected: [], read: [], earlier: 0, left: [], thunderbird: { installed: false, running: true, opened: 0, accounts: [] }, login: [] }, watch: [], watchBuilt: [], watchFolders: [], deletedDocs: [], ungrouped: [] };
+    uploaded: [], built: [], starting, threads: {}, turns: [], scoped: [], mail: { accounts: [], connected: [], read: [], earlier: 0, left: [], thunderbird: { installed: false, running: true, opened: 0, accounts: [] }, login: [] }, watch: [], watchBuilt: [], watchFolders: [], deletedDocs: [], ungrouped: [], minis: [] };
   // Subscription accounts: installed on the acknowledgement; a sign-in shows as running for one
   // look, then the account is there. As on a real server, the program runs -- and lists its
   // models -- only once subscription is the saved provider.
@@ -98,10 +98,12 @@ export async function fakeApi(page: Page,
       return json(route, made);
     }
     if (path === '/v1/mcp' && method === 'PUT') { Object.assign(fake.workspaces, Object.fromEntries(Object.entries({ mcp_enabled: route.request().postDataJSON().enabled, mcp_changes: route.request().postDataJSON().changes }).filter(([, v]) => v !== undefined))); return json(route, listed()); }
+    if (path === '/v1/workspaces/default' && method === 'PUT') { fake.workspaces.default = route.request().postDataJSON().workspace; return json(route, listed()); }
     const ws = path.match(/^\/v1\/workspaces\/([^/]+)(\/open)?$/);
     if (ws) {
+      if (ws[2] && ws[1] === 'universe') { fake.workspaces.universe = true; return json(route, listed()); }
       const item = fake.workspaces.items.find((i) => i.id === ws[1])!;
-      if (ws[2]) { fake.opened.push(ws[1]); fake.workspaces.active = ws[1]; return json(route, listed()); }
+      if (ws[2]) { fake.opened.push(ws[1]); fake.workspaces.active = ws[1]; fake.workspaces.universe = false; return json(route, listed()); }
       if (method === 'PATCH') { Object.assign(item, route.request().postDataJSON()); return json(route, item); }
       if (method === 'DELETE') {
         if (ws[1] === fake.workspaces.active) return json(route, { detail: 'the workspace open now cannot be deleted' }, 409);
@@ -285,6 +287,10 @@ export async function fakeApi(page: Page,
       return route.fulfill({ status: 503, contentType: 'application/json', headers: { 'Retry-After': '1' },
         body: JSON.stringify({ detail: 'The graph DB is starting' }) });
     }
+    // Another workspace's graph, named by its query: documents of its own.
+    if (path === '/v1/graph/map' && url.searchParams.get('workspace') === 'w2') {
+      return json(route, { documents: [{ id: 'audit', label: '가상 감사 보고서.docx', title: null, mentions: 0, modified_at: 1767225600 }], total: 1, links: [], similar: [] });
+    }
     if (path === '/v1/graph/map') {
       return json(route, empty || fake.reset ? { documents: [], total: 0, links: [], similar: [] }
         : { documents: mailDoc ? [...docs, { id: 'msg', label: 'invoice.eml', title: null, mentions: 1, modified_at: 1767225600 }] : docs, total: docs.length,
@@ -314,13 +320,14 @@ export async function fakeApi(page: Page,
       return json(route, { ungrouped: ungroup[1], pairs: 1 });
     }
     // Conversations: a turn is streamed as the server streams it -- found, answered, checked, saved.
+    if (path === '/v1/mini' && method === 'POST') { fake.minis.push(route.request().postDataJSON() ?? {}); return route.fulfill({ status: 204 }); }
     if (path === '/v1/threads' && method === 'GET') {
-      return json(route, Object.values(fake.threads).reverse().map((t) => ({ id: t.id, title: t.title, updated_at: t.updated_at, turns: t.turns.length })));
+      return json(route, Object.values(fake.threads).reverse().sort((a, b) => b.updated_at - a.updated_at).map((t) => ({ id: t.id, title: t.title, updated_at: t.updated_at, turns: t.turns.length, workspace: t.workspace })));
     }
     if (path === '/v1/threads' && method === 'POST') {
       const body = route.request().postDataJSON() ?? {};
       const id = `t${Object.keys(fake.threads).length + 1}`;
-      fake.threads[id] = { id, title: '', scope: body.scope ?? null, workspace: body.workspace ?? fake.workspaces.active, turns: [], created_at: 1, updated_at: 1 };
+      fake.threads[id] = { id, title: '', scope: body.scope ?? null, workspace: body.workspace ?? (fake.workspaces.universe ? 'universe' : fake.workspaces.active), turns: [], created_at: 1, updated_at: 1 };
       return json(route, fake.threads[id]);
     }
     const thread = path.match(/^\/v1\/threads\/([^/]+)(\/turns)?$/);

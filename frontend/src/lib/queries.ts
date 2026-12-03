@@ -11,8 +11,8 @@ export const keys = {
   map: ['map'] as const,
   threads: ['threads'] as const,
   thread: (id: string) => ['thread', id] as const,
-  document: (id: string) => ['document', id] as const,
-  pagesOf: (id: string) => ['pagesOf', id] as const,
+  document: (id: string, workspace?: string | null) => ['document', id, ...(workspace ? [workspace] : [])] as const,
+  pagesOf: (id: string, workspace?: string | null) => ['pagesOf', id, ...(workspace ? [workspace] : [])] as const,
   sheets: (doc: string) => ['sheets', doc] as const,
   demoGraph: (doc: string) => ['demoGraph', doc] as const,
   boxes: (doc: string) => ['boxes', doc] as const,
@@ -52,15 +52,18 @@ export const queryDefaults = {
 
 /** What the graph holds is asked again whenever its page is opened or the window comes back:
  * the command line (`graphme build-graph`) changes the graph without the page knowing. */
+/** Not a workspace of its own: a conversation in it asks every workspace at once. */
+export const UNIVERSE = 'universe';
+
 const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const;
 
 export const libraryOptions = { queryKey: keys.library, queryFn: () => call(api.GET('/v1/documents')), ...fresh };
 export const useLibrary = () => useQuery(libraryOptions);
 
 /** One document's graph: its outline, passages and pages. */
-export const useDocumentGraph = (id: string) => useQuery({
-  queryKey: keys.document(id),
-  queryFn: () => call(api.GET('/v1/documents/{document_id}/graph', { params: { path: { document_id: id } } })),
+export const useDocumentGraph = (id: string, workspace?: string | null) => useQuery({
+  queryKey: keys.document(id, workspace),
+  queryFn: () => call(api.GET('/v1/documents/{document_id}/graph', { params: { path: { document_id: id }, query: workspace ? { workspace } : {} } })),
 });
 
 /** The keys and model the server runs with, what keeps it from running, and whether it has
@@ -70,6 +73,13 @@ export const useSettings = () =>
 
 export const corpusMapOptions = { queryKey: keys.map, queryFn: () => call(api.GET('/v1/graph/map')), ...fresh };
 export const useCorpusMap = () => useQuery(corpusMapOptions);
+/** Another workspace's graph map (read beside the one open); nothing asked for when none. */
+export const useWorkspaceMap = (workspace?: string | null) => useQuery({
+  queryKey: [...keys.map, workspace ?? ''] as const,
+  enabled: !!workspace,
+  queryFn: () => call(api.GET('/v1/graph/map', { params: { query: { workspace: workspace! } } })),
+  ...fresh,
+});
 
 /** Where the newest build stands -- null before the first -- asked every two seconds while it
  * runs. */
@@ -162,6 +172,11 @@ export function useMailWorkspace() {
 /** The conversations kept for the workspace open, the latest changed first. */
 export const threadsOptions = { queryKey: keys.threads, queryFn: () => call(api.GET('/v1/threads')), ...fresh };
 export const useThreads = () => useQuery(threadsOptions);
+/** Every workspace's conversations and the universe's, each naming its workspace. */
+export const useAllThreads = () => useQuery({
+  queryKey: [...keys.threads, 'every'] as const,
+  queryFn: () => call(api.GET('/v1/threads', { params: { query: { every: true } } })), ...fresh,
+});
 
 /** One conversation and its turns. */
 export const threadOptions = (id: string) => ({

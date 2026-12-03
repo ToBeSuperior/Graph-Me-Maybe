@@ -2,13 +2,13 @@
 // and the menu that opens another, makes one, or renames the one open. Opening another starts
 // its graph and lets the old one go; everything drawn from the graph is asked again.
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Layers, Pencil, Plus } from 'lucide-react';
+import { ChevronDown, Layers, Orbit, Pencil, Plus, Star } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { api, call, ApiError } from '../api/client';
 import { useT } from '../lib/i18n';
-import { keys, useWorkspaces } from '../lib/queries';
+import { keys, UNIVERSE, useWorkspaces } from '../lib/queries';
 import { Button, Spinner, Dialog, DialogContent, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuRadio, MenuRadioGroup, MenuSeparator, MenuTrigger } from './ui';
 
 export function WorkspaceMenu() {
@@ -18,15 +18,20 @@ export function WorkspaceMenu() {
   const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
+
   if (!data?.available || !data.active || !data.items) return null;
   const { active, items } = data;
+  // What is asked: every workspace (the universe), or the one open.
+  const asking = data.universe ? UNIVERSE : active;
   const current = items.find((i) => i.id === active);
+  const named = (id: string, name: string) => (id === data.default ? t('defaultMark', name) : name);
+  const shown = asking === UNIVERSE ? named(UNIVERSE, t('universe')) : named(active, current?.name ?? '');
 
   const failed = (error: unknown) => toast.error(t('workspaceFailed'),
     { description: error instanceof ApiError && error.status === 409 ? t('workspaceBusy') : (error as Error).message });
-  const open = async (id: string, name = items.find((i) => i.id === id)?.name ?? '') => {
+  const open = async (id: string, name = id === UNIVERSE ? t('universe') : items.find((i) => i.id === id)?.name ?? '') => {
     setBusy(true);
-    setOpening(name);
+    if (id !== UNIVERSE) setOpening(name);  // the universe opens no other graph
     try {
       const listed = await call(api.POST('/v1/workspaces/{workspace}/open', { params: { path: { workspace: id } } }));
       // Another graph: `useWorkspaceFollower` drops every answer drawn from the last one.
@@ -37,6 +42,13 @@ export function WorkspaceMenu() {
     } finally {
       setBusy(false);
       setOpening(null);
+    }
+  };
+  const makeDefault = async () => {
+    try {
+      client.setQueryData(keys.workspaces, await call(api.PUT('/v1/workspaces/default', { body: { workspace: asking } })));
+    } catch (error) {
+      failed(error);
     }
   };
   const save = async (event: FormEvent) => {
@@ -73,19 +85,23 @@ export function WorkspaceMenu() {
         </div>, document.body)}
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" busy={busy} aria-label={`${t('workspace')}: ${current?.name ?? ''}`} title={t('workspaceTip')}
+          <Button variant="ghost" size="sm" busy={busy} aria-label={`${t('workspace')}: ${shown}`} title={asking === UNIVERSE ? t('universeTip') : t('workspaceTip')}
             className="max-w-48 border border-line">
-            <Layers className="size-3.5 shrink-0" /><span className="truncate">{current?.name}</span><ChevronDown className="size-3 shrink-0 text-faint" />
+            {asking === UNIVERSE ? <Orbit className="size-3.5 shrink-0" /> : <Layers className="size-3.5 shrink-0" />}<span className="truncate">{shown}</span><ChevronDown className="size-3 shrink-0 text-faint" />
           </Button>
         </MenuTrigger>
         <MenuContent align="start">
           <MenuLabel>{t('workspace')}</MenuLabel>
-          <MenuRadioGroup value={active} onValueChange={(id) => void open(id)}>
-            {items.map((i) => <MenuRadio key={i.id} value={i.id}>{i.name}</MenuRadio>)}
+          <MenuRadioGroup value={asking} onValueChange={(id) => void open(id)}>
+            <MenuRadio value={UNIVERSE}>{named(UNIVERSE, t('universe'))}</MenuRadio>
+            {items.map((i) => <MenuRadio key={i.id} value={i.id}>{named(i.id, i.name)}</MenuRadio>)}
           </MenuRadioGroup>
           <MenuSeparator />
+          {asking !== data.default && (
+            <MenuItem onSelect={() => void makeDefault()}><Star className="mr-2 size-3.5" />{t('workspaceMakeDefault')}</MenuItem>
+          )}
           <MenuItem onSelect={() => setNaming({ name: '' })}><Plus className="mr-2 size-3.5" />{t('workspaceNew')}</MenuItem>
-          <MenuItem onSelect={() => setNaming({ id: active, name: current?.name ?? '' })}><Pencil className="mr-2 size-3.5" />{t('workspaceRename')}</MenuItem>
+          {asking !== UNIVERSE && <MenuItem onSelect={() => setNaming({ id: active, name: current?.name ?? '' })}><Pencil className="mr-2 size-3.5" />{t('workspaceRename')}</MenuItem>}
         </MenuContent>
       </Menu>
       <Dialog open={!!naming} onOpenChange={(on) => { if (!on) setNaming(null); }}>

@@ -22,6 +22,10 @@ from graphme.server.jobs import Busy
 FIRST = "default"
 """The home's own graph: the workspace every graph made before workspaces is."""
 FIRST_NAME = "Default"
+UNIVERSE = "universe"
+"""Not a workspace of its own: a conversation in it asks every workspace at once, and is kept
+apart from each one's (`Demo.threads`). Open, the graph managed is the workspace last open;
+the default until another is chosen."""
 NAME_LIMIT = 60
 OPEN_NOT_DELETED = "the workspace open now cannot be deleted -- open another first"
 
@@ -111,10 +115,37 @@ class Workspaces:
             self._write(said)
 
     def activate(self, workspace: str) -> None:
+        """`workspace` open, the universe left."""
         with self._lock:
             said = self._read()
             self._find(said, workspace)
-            said["active"] = workspace
+            said["active"], said["universe"] = workspace, False
+            self._write(said)
+
+    def open_universe(self) -> None:
+        """Every workspace asked at once; the graph managed stays the one open."""
+        with self._lock:
+            said = self._read()
+            said["universe"] = True
+            self._write(said)
+
+    def set_default(self, workspace: str) -> None:
+        """What the app opens at its start: `UNIVERSE` or a workspace listed."""
+        with self._lock:
+            said = self._read()
+            if workspace != UNIVERSE:
+                self._find(said, workspace)
+            said["default"] = workspace
+            self._write(said)
+
+    def start(self) -> None:
+        """The default opened, as the app starts: the universe, or a workspace made active."""
+        with self._lock:
+            said = self._read()
+            if said["default"] == UNIVERSE:
+                said["universe"] = True
+            else:
+                said["active"], said["universe"] = said["default"], False
             self._write(said)
 
     def delete(self, workspace: str) -> None:
@@ -127,6 +158,8 @@ class Workspaces:
             if workspace == said["active"]:
                 raise Busy(OPEN_NOT_DELETED)
             said["items"] = [i for i in said["items"] if i["id"] != workspace]
+            if said["default"] == workspace:
+                said["default"] = UNIVERSE
             self._write(said)  # listed no more before its files go: never one half deleted
         graph = self.graph(workspace)
         if graph is not None:
@@ -156,7 +189,11 @@ class Workspaces:
         try:
             said = json.loads(self._file.read_text(encoding="utf-8"))
             if said.get("items"):
+                ids = {str(i["id"]) for i in said["items"]}
+                default = str(said.get("default") or UNIVERSE)
                 return {"active": str(said.get("active") or said["items"][0]["id"]),
+                        "default": default if default in ids else UNIVERSE,
+                        "universe": bool(said.get("universe", False)),
                         "mcp_enabled": bool(said.get("mcp_enabled", True)),
                         "mcp_changes": bool(said.get("mcp_changes", False)),
                         "items": [{"id": str(i["id"]), "name": str(i["name"]),
@@ -167,7 +204,8 @@ class Workspaces:
                                   for i in said["items"]]}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-        return {"active": FIRST, "mcp_enabled": True, "mcp_changes": False,
+        return {"active": FIRST, "default": UNIVERSE, "universe": False,
+                "mcp_enabled": True, "mcp_changes": False,
                 "items": [{"id": FIRST, "name": FIRST_NAME, "mcp": False,
                            "kind": "documents", "account": None}]}
 

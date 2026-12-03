@@ -347,17 +347,25 @@ def create_app(
     @app.command("ask-window",
                  short_help="Ask about files in a small window, as the right-click menu does.")
     def ask_window_command(
-        paths: Annotated[list[Path], typer.Argument(help="files and folders to ask about")],
+        paths: Annotated[list[Path] | None,
+                         typer.Argument(help="files and folders to ask about")] = None,
         home: Annotated[Path | None, typer.Option(help="the app's home folder")] = None,
+        thread: Annotated[str | None, typer.Option(help="a conversation to open")] = None,
+        server: Annotated[str | None, typer.Option(
+            help="the server holding `--thread`, when it runs with no agent")] = None,
     ) -> None:
         """What the right-click "Ask Graph-Me-Maybe" runs: the app started when it is not
-        running, then a small window, above the others, on a conversation about `paths`."""
+        running, then a small window, above the others, on a conversation about `paths`. With
+        no path, a new conversation (or `thread`) -- as the menu bar icon and the app open it."""
         from graphme import agent, ask_window
 
         try:
             # The home the settings name (a checkout's `.env` too), as the server's own.
             where = home or load_settings().local_models or app_home()
-            picked = [str(p) for p in paths]
+            picked = [str(p) for p in paths or []]
+            if not picked:
+                ask_window.main([], where, thread=thread, server=server)
+                return
             if sys.platform == "win32":  # one process per picked file: the first gathers them
                 picked = ask_window.collect(where, picked[0]) or []
             if picked:

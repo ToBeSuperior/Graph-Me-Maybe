@@ -5,6 +5,35 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-03
+
+### Added
+
+- The Universe workspace asks every workspace at once, mail too. It is the workspace the app
+  opens on by default, marked **(default)** in the workspace menu, and **Open the app on this
+  workspace** makes another the default. While it is open, documents are added and managed in
+  the workspace last opened.
+- Conversations are listed by workspace, the Universe's first, the latest five of each with the
+  rest behind **…**. The conversation column folds away, and a conversations button lists them
+  where there is no column and in the small window.
+- The small window opens from the top bar and from the menu bar icon's **Open a small window**,
+  on the conversation open or a new one, and picks the workspace a new conversation asks.
+- The paperclip picks files to ask about, as dropping them does.
+
+### Changed
+
+- The period picker and the **All documents** chip are gone: every date is searched, and a
+  period the question names steers the search.
+- The marks on a previewed page paint a passage once and ring it outside its words, so marks
+  side by side no longer overlap or cross the text.
+
+### Fixed
+
+- A spreadsheet chart's source box and crop cover the whole chart, not only the cell it starts
+  in.
+- A conversation's chosen documents are named from the workspace it asks, and a document found
+  in another workspace previews from it.
+
 ## [0.2.15] - 2026-12-02
 
 ### Changed

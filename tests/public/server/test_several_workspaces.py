@@ -201,3 +201,85 @@ def test_an_answer_over_two_workspaces_streams_its_stages(demo_: Demo) -> None:
     names = [line.removeprefix("event: ") for line in streamed.text.splitlines()
              if line.startswith("event: ")]
     assert names == ["searched", "answered", "checked"], streamed.text
+
+
+def test_a_universe_conversation_asks_every_workspace_and_is_listed_in_each(demo_: Demo) -> None:
+    other = _made(demo_, "Invented project")
+    client = TestClient(create_app(demo_), base_url=BASE)
+    mine = client.post("/v1/threads", json={"scope": None}).json()
+
+    made = client.post("/v1/threads", json={"scope": None, "workspace": "universe"})
+
+    assert made.status_code == 200, made.text
+    thread = made.json()
+    assert thread["workspace"] == "universe"
+    turn = client.post(f"/v1/threads/{thread['id']}/turns", json={"question": "invented",
+                                                                 "documents": 3},
+                       headers={"accept": "application/json"})
+    assert turn.status_code == 200, turn.text
+    assert {s["workspace"] for s in turn.json()["found"]["sources"]} == {FIRST, other}
+    # Listed beside the open workspace's own conversations, wherever the reader is.
+    assert {t["id"] for t in client.get("/v1/threads").json()} == {mine["id"], thread["id"]}
+    assert client.get(f"/v1/threads/{thread['id']}").json()["workspace"] == "universe"
+    assert client.delete(f"/v1/threads/{thread['id']}").status_code == 200
+
+
+def test_the_universe_is_the_default_and_opens_at_start_asking_every_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(state, "GraphMe", _Graph)
+    monkeypatch.setattr(local_neo4j, "stop_graph", lambda graph: None)
+    home = tmp_path / "home"
+    settings = SETTINGS.model_copy(update={"local_neo4j": home, "workspace": FIRST})
+    demo = Demo(settings, renderer=None, root=home / "server")  # type: ignore[arg-type]
+    other = _made(demo, "Invented project")
+    client = TestClient(create_app(demo), base_url=BASE)
+
+    listed = client.get("/v1/workspaces").json()
+    assert listed["default"] == "universe" and listed["universe"] is True
+    # A conversation begun with no workspace named asks every one.
+    assert client.post("/v1/threads", json={"scope": None}).json()["workspace"] == "universe"
+
+    # Another made the default: the next start opens it, not the universe.
+    chosen = client.put("/v1/workspaces/default", json={"workspace": other}).json()
+    assert chosen["default"] == other
+    again = Demo(settings, renderer=None, root=home / "server")  # type: ignore[arg-type]
+    after = TestClient(create_app(again), base_url=BASE).get("/v1/workspaces").json()
+    assert after["active"] == other and after["universe"] is False
+
+
+def test_opening_a_workspace_leaves_the_universe_and_opening_the_universe_keeps_the_graph(
+    demo_: Demo
+) -> None:
+    other = _made(demo_, "Invented project")
+    client = TestClient(create_app(demo_), base_url=BASE)
+
+    opened = client.post(f"/v1/workspaces/{other}/open").json()
+    assert opened["active"] == other and opened["universe"] is False
+    assert client.post("/v1/threads", json={"scope": None}).json()["workspace"] == other
+
+    back = client.post("/v1/workspaces/universe/open").json()
+    assert back["universe"] is True and back["active"] == other  # managed: the one last open
+    assert client.put("/v1/workspaces/default",
+                      json={"workspace": "no-such"}).status_code == 404
+
+
+def test_the_default_deleted_falls_back_to_the_universe(demo_: Demo) -> None:
+    other = _made(demo_, "Invented project")
+    client = TestClient(create_app(demo_), base_url=BASE)
+    client.put("/v1/workspaces/default", json={"workspace": other})
+
+    assert client.delete(f"/v1/workspaces/{other}").json()["default"] == "universe"
+
+
+def test_every_workspaces_conversations_are_listed_each_naming_its_workspace(demo_: Demo) -> None:
+    other = _made(demo_, "Invented project")
+    client = TestClient(create_app(demo_), base_url=BASE)
+    here = client.post("/v1/threads", json={"scope": None, "workspace": FIRST}).json()
+    there = client.post("/v1/threads", json={"scope": None, "workspace": other}).json()
+    everywhere = client.post("/v1/threads", json={"scope": None, "workspace": "universe"}).json()
+
+    listed = client.get("/v1/threads", params={"every": True}).json()
+
+    assert {(t["id"], t["workspace"]) for t in listed} == {
+        (here["id"], FIRST), (there["id"], other), (everywhere["id"], "universe")}

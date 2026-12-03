@@ -166,14 +166,14 @@ export function MenuContent({ children, align = 'end' }: { children: ReactNode; 
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Content align={align} sideOffset={6}
-        className="z-50 min-w-44 rounded-lg border border-line bg-panel p-1 shadow-pop">
+        className="z-50 max-h-[70vh] min-w-44 overflow-y-auto rounded-lg border border-line bg-panel p-1 shadow-pop">
         {children}
       </MenuPrimitive.Content>
     </MenuPrimitive.Portal>
   );
 }
 
-export function MenuItem({ onSelect, children, disabled, title }: { onSelect: () => void; children: ReactNode; disabled?: boolean; title?: string }) {
+export function MenuItem({ onSelect, children, disabled, title }: { onSelect: (event: Event) => void; children: ReactNode; disabled?: boolean; title?: string }) {
   return (
     <MenuPrimitive.Item onSelect={onSelect} disabled={disabled} title={title}
       className="flex h-8 max-w-80 cursor-pointer items-center truncate rounded-md px-2 text-sm outline-none select-none data-[highlighted]:bg-hover data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50">

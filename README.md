@@ -57,9 +57,9 @@ your files stay there.
   ✓ when they bear it out, ⚠ when they do not.
 - **Hybrid search.** Vector and full-text search run side by side and are fused; a question about
   nothing in the graph gets "no related documents", not a guess.
-- **A period, said or chosen.** "Mail from last month", "the Q3 2025 reports", "latest" — the period
-  a question names is read from it, or picked beside the box (last week, month, 3 months, year, or
-  two dates). A mail counts by when it was sent, a file by when it was last changed.
+- **A period, said.** "Mail from last month", "the Q3 2025 reports", "latest" — the period a
+  question names is read from it and steers the search. A mail counts by when it was sent, a file
+  by when it was last changed.
 - **Conversations.** A follow-up is asked after the turns before it, and a conversation can be kept
   to the files you drop on it.
 
@@ -148,8 +148,9 @@ A tour of every screen is in [docs/user-guide.md](docs/user-guide.md).
 Drop a folder of documents on the **Ask** tab, wait for it to be read, and ask. The documents found
 are shown as folders by how they were reached — found by the question, linked to those, linked to
 those in turn — with the matching passage highlighted on the rendered page on the right. Files
-dropped on the box, or a found document's **Ask only this**, keep the conversation to them; **Period**
-beside the box keeps it to some dates.
+dropped on the box or picked with the paperclip, or a found document's **Ask only this**, keep the
+conversation to them. The **Universe workspace** asks every
+workspace at once.
 
 ### Manage
 

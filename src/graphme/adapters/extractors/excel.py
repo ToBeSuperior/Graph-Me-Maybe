@@ -135,11 +135,12 @@ class _LayoutUnit:
 
 def _drawn_at(item: DrawingObject) -> dict[str, JsonValue]:
     """Where a drawing is drawn, for placing it on the rendered sheet (`CellRangePlacer`):
-    its anchor markers and its own transform, whose extent it is measured by."""
+    its anchor markers, the anchor's own extent and its transform (measured by its extent)."""
     return {
         "xml_index": item.xml_index,
         "anchor_from": cast(JsonValue, item.anchor_from.as_dict() if item.anchor_from else None),
         "anchor_to": cast(JsonValue, item.anchor_to.as_dict() if item.anchor_to else None),
+        "extent": cast(JsonValue, item.extent.as_dict() if item.extent else None),
         "transform": cast(JsonValue, item.transform),
     }
 

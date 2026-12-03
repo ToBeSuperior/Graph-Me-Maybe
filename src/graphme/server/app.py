@@ -102,6 +102,7 @@ from graphme.server.settings import changed, described, from_here, home_of, pref
 from graphme.server.state import SPACE_WAIT, Demo
 from graphme.server.threads import ThreadStore, question_of
 from graphme.server.watch import MAIL_BEFORE
+from graphme.server.workspaces import UNIVERSE
 
 WEB = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 """The web app as a checkout builds it (`npm run build` in `frontend/`); an installed package
@@ -566,9 +567,21 @@ def create_app(
     @v1.post("/workspaces/{workspace}/open", response_model=api.Workspaces, dependencies=[HERE])
     def workspace_open(workspace: str) -> dict[str, Any]:
         """`workspace`'s graph opened in place of the one open -- refused (409) while a build,
-        a reading or an export runs."""
+        a reading or an export runs. "universe": every workspace asked at once, the graph
+        open kept for what is managed."""
         with refused():
-            demo.switch_workspace(workspace)
+            if workspace == UNIVERSE:
+                demo.workspace_registry().open_universe()
+            else:
+                demo.switch_workspace(workspace)
+                demo.workspace_registry().activate(workspace)  # the universe left
+        return listedworkspace_registry()
+
+    @v1.put("/workspaces/default", response_model=api.Workspaces, dependencies=[HERE])
+    def workspace_default(body: api.DefaultWorkspace) -> dict[str, Any]:
+        """What the app opens at its start: "universe" or a workspace."""
+        with refused():
+            demo.workspace_registry().set_default(body.workspace)
         return listedworkspace_registry()
 
     @v1.delete("/workspaces/{workspace}", response_model=api.Workspaces, dependencies=[HERE])
@@ -618,6 +631,18 @@ def create_app(
             except OSError as error:
                 raise ValueError(str(error)) from error
         return login_item_state()
+
+    @v1.post("/mini", status_code=204, dependencies=[HERE])
+    def mini_window(body: api.MiniWindowOpen, request: Request) -> None:
+        """The small window, above the others, on a conversation or a new one begun here in the
+        open workspace: a process of its own, as the right-click and the menu bar icon open it,
+        told this server's address -- one run with no agent beside it too."""
+        from graphme import ask_window
+        from graphme.config import app_home
+        thread = body.thread or threads_of(demo.settings.workspace).create(
+            None, demo.settings.workspace).id
+        processes.popen(ask_window.command(demo.settings.local_models or app_home(), thread,
+                                           str(request.base_url).rstrip("/")))
 
     @v1.get("/mail/thunderbird/app", response_model=api.ThunderbirdAppState)
     def mail_thunderbird_app() -> dict[str, Any]:
@@ -938,12 +963,13 @@ def create_app(
             raise HTTPException(404, f"its file is not where it was read from: {path}") from error
 
     @v1.post("/documents/{document_id}/file", response_model=api.PagesOf)
-    def document_file(document_id: str) -> dict[str, str]:
+    def document_file(document_id: str, workspace: str | None = None) -> dict[str, str]:
         """The file that draws a document's pages, drawn again if this start has not: no
-        model is called -- its outline is the one in the space."""
+        model is called -- its outline is the one in the space (`workspace`'s, when named)."""
         opened()
         with refused():
-            return {"file_id": demo.pages_of_document(document_id)}
+            return {"file_id": demo.pages_of_document(
+                document_id, space_of(workspace) if workspace else None)}
 
     # The graph space as a whole -------------------------------------------------------------
 
@@ -1453,16 +1479,27 @@ def create_app(
             raise HTTPException(404, "this conversation cannot be found") from error
 
     @v1.get("/threads", response_model=list[api.ThreadSummary])
-    def threads(workspace: str | None = None) -> list[api.ThreadSummary]:
-        """The conversations kept for `workspace` (the open one when not given), the latest
-        changed first; a file that cannot be read is left out."""
-        return threads_of(workspace).list()
+    def threads(workspace: str | None = None, every: bool = False) -> list[api.ThreadSummary]:
+        """The conversations kept for `workspace` (the open one when not given, with those asking
+        every workspace), the latest changed first; a file that cannot be read is left out.
+        `every`: each workspace's and the universe's, each naming its workspace."""
+        if every and demo.workspaces is not None:
+            return [t.model_copy(update={"workspace": ws})
+                    for ws in [UNIVERSE, *(i["id"] for i in demo.workspaces.listed()["items"])]
+                    for t in threads_of(ws).list()]
+        listed = threads_of(workspace).list()
+        if workspace is None and demo.workspaces is not None:
+            listed = sorted([*listed, *threads_of(UNIVERSE).list()],
+                            key=lambda t: t.updated_at, reverse=True)
+        return listed
 
     @v1.post("/threads", response_model=api.Thread, dependencies=[HERE])
     def thread_create(body: api.NewThread) -> api.Thread:
         """A conversation begun, with no turns: every turn asks `workspace` (the open one when
         not given) about the documents `scope` names (every one when None)."""
-        workspace = body.workspace or demo.settings.workspace
+        workspace = body.workspace or (
+            UNIVERSE if demo.workspaces is not None and demo.workspaces.listed()["universe"]
+            else demo.settings.workspace)
         return threads_of(workspace).create(body.scope, workspace)
 
     @v1.get("/threads/{thread_id}", response_model=api.Thread)
@@ -1492,6 +1529,9 @@ def create_app(
         application/json`, the finished turn alone."""
         store, kept = thread_of(thread_id)
         request = question_of(kept, body)
+        if kept.workspace == UNIVERSE and demo.workspaces is not None:  # every workspace at once
+            request = request.model_copy(update={"workspace": None, "workspaces": [
+                item["id"] for item in demo.workspaces.listed()["items"]]})
         validated(request)  # turned away as a plain 400 before anything is streamed
 
         def turn(said: Said) -> api.ThreadTurn:
@@ -1503,7 +1543,8 @@ def create_app(
                 with one_search():  # the scope's lookup and the turn's search are one turn's
                     # Looked up as the turn's search looks it up (`GraphRag._found`): once.
                     made.scope = store.rescoped(
-                        kept, body.exclude, lambda ids: rag_of(kept.workspace)[0].current(ids))
+                        kept, body.exclude, lambda ids: rag_of(
+                            None if kept.workspace == UNIVERSE else kept.workspace)[0].current(ids))
                     staged(request, said, got)
             except Stopped:
                 store.keep_turn(thread_id, made, got)  # the client left: kept, not said

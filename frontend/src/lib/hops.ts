@@ -16,6 +16,8 @@ export interface TrailDoc {
   passages: Passage[];
   /** Its copies and versions, folded under it: it ranked best of them. */
   versions?: VersionOf[];
+  /** The workspace holding it, when a question asked several (a universe conversation). */
+  workspace?: string | null;
 }
 
 export interface TrailEntry { doc: TrailDoc; via?: string; direction?: Direction; next: TrailEntry[] }
@@ -45,7 +47,7 @@ export function hopTrail(sources: Source[]): Trail {
       const hop = (hit.promoted_from?.hop ?? 1) as 1 | 2 | 3;
       rows.set(hit.document_id, {
         doc: { id: hit.document_id, label: hit.file, hop, rank: rows.size + 1, score: hit.score,
-          modified: hit.modified, passages: [], versions: hit.versions },
+          modified: hit.modified, passages: [], versions: hit.versions, workspace: hit.workspace },
         via: hit.promoted_from?.via, direction: hit.promoted_from?.direction as Direction | undefined,
         next: [],
       });
@@ -60,12 +62,12 @@ export function hopTrail(sources: Source[]): Trail {
     const second = new Map<string, TrailEntry>();
     for (const doc of hit.linked ?? []) {
       const direction = doc.direction as Direction;
-      reach({ id: doc.document_id, label: doc.file, hop: doc.hop as 2 | 3, modified: doc.modified, passages: doc.passages });
+      reach({ id: doc.document_id, label: doc.file, hop: doc.hop as 2 | 3, modified: doc.modified, passages: doc.passages, workspace: hit.workspace });
       const key = `${doc.via}>${doc.document_id}`;
       if (!edges.has(key)) edges.set(key, { from: doc.via, to: doc.document_id, direction });
       if (doc.hop === 2 && !row.next.some((n) => n.doc.id === doc.document_id)) {
         const entry: TrailEntry = {
-          doc: { id: doc.document_id, label: doc.file, hop: 2, modified: doc.modified, passages: doc.passages },
+          doc: { id: doc.document_id, label: doc.file, hop: 2, modified: doc.modified, passages: doc.passages, workspace: hit.workspace },
           via: doc.via, direction, next: [],
         };
         row.next.push(entry);
@@ -77,7 +79,7 @@ export function hopTrail(sources: Source[]): Trail {
         ?? (doc.via === row.doc.id ? row : undefined); // reached through a ranked hop-2 one
       if (entry && !entry.next.some((t) => t.doc.id === doc.document_id)) {
         entry.next.push({
-          doc: { id: doc.document_id, label: doc.file, hop: 3, modified: doc.modified, passages: doc.passages },
+          doc: { id: doc.document_id, label: doc.file, hop: 3, modified: doc.modified, passages: doc.passages, workspace: hit.workspace },
           via: doc.via, direction: doc.direction as Direction, next: [],
         });
       }

@@ -1,8 +1,8 @@
 // Every screen sits under one bar: where you are (Ask or Manage), what the graph holds and
 // whether something is coming in, and the reader's own settings.
-import { Database, FolderTree, Monitor, Moon, Network, Settings2, Sun, TriangleAlert } from 'lucide-react';
+import { Database, FolderTree, Monitor, Moon, Network, PictureInPicture2, Settings2, Sun, TriangleAlert } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { isBuilding } from '../api/client';
+import { api, call, isBuilding } from '../api/client';
 import { sayBuildEnded } from '../lib/buildEnded';
 import { cn } from '../lib/format';
 import { useLang, useT, type Lang } from '../lib/i18n';
@@ -12,6 +12,22 @@ import { useUpload } from '../features/upload/upload';
 import { WindowControls, useWindowChrome } from './WindowControls';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { Button, Menu, MenuContent, MenuLabel, MenuRadio, MenuRadioGroup, MenuSeparator, MenuTrigger, Spinner, Tip } from './ui';
+
+/** The conversation open here, or a new one, in the small window kept above the others: a
+ * window of its own the server opens (`POST /v1/mini`), as the menu bar icon does. */
+function MiniWindowButton() {
+  const t = useT();
+  const { pathname } = useLocation();
+  const thread = pathname.match(/^\/c\/([0-9A-Za-z_-]+)/)?.[1];
+  return (
+    <Tip label={t('openMini')}>
+      <Button size="icon-sm" variant="ghost" aria-label={t('openMini')}
+        onClick={() => { void call(api.POST('/v1/mini', { body: thread ? { thread } : {} })).catch(() => {}); }}>
+        <PictureInPicture2 className="size-4" />
+      </Button>
+    </Tip>
+  );
+}
 
 function StatusPill() {
   const t = useT();
@@ -116,6 +132,7 @@ export function AppShell() {
         </nav>
         <div className="app-no-drag ml-auto flex items-center gap-1.5">
           <StatusPill />
+          <MiniWindowButton />
           <Settings />
         </div>
         {chrome && <WindowControls />}

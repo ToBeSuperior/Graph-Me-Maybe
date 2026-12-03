@@ -466,6 +466,8 @@ class ThreadSummary(_Model):
     title: str
     updated_at: float
     turns: int
+    workspace: str | None = None
+    """The workspace it asks ("universe": every one), when the list spans several."""
 
 
 class NewThread(_Model):
@@ -693,7 +695,11 @@ class Workspaces(_Model):
     available: bool
     """Whether this server keeps workspaces: the app's own graph DB does, another one not."""
     active: str | None = None
-    """The workspace open now."""
+    """The workspace open now: the graph managed, and asked unless `universe`."""
+    default: str = "universe"
+    """What the app opens at its start: "universe", or a workspace's id."""
+    universe: bool = False
+    """Whether every workspace is asked at once (a conversation begun now asks them all)."""
     mcp_enabled: bool = True
     """The one switch for all MCP clients; each workspace's own is kept while it is off."""
     mcp_changes: bool = False
@@ -744,6 +750,16 @@ class LoginItem(_Model):
 
 class LoginItemChange(_Model):
     enabled: bool
+
+
+class DefaultWorkspace(_Model):
+    workspace: str
+    """"universe", or a workspace's id."""
+
+
+class MiniWindowOpen(_Model):
+    thread: str | None = Field(default=None, pattern=r"^[0-9A-Za-z_-]+$")
+    """The conversation to open; a new one in the open workspace when None."""
 
 
 class ThunderbirdInstall(_Model):

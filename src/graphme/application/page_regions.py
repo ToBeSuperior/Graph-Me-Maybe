@@ -118,9 +118,11 @@ class SheetPixelGrid:
         anchor_from: Mapping[str, Any] | None,
         anchor_to: Mapping[str, Any] | None = None,
         transform: Mapping[str, Any] | None = None,
+        extent: Mapping[str, Any] | None = None,
     ) -> PixelBox | None:
         """A drawing's box from its DrawingML anchor markers (each a zero-based `col` and
-        `row` plus `col_off` and `row_off` into them, in EMU) and its own transform."""
+        `row` plus `col_off` and `row_off` into them, in EMU), its own transform and the
+        anchor's extent (`<xdr:ext>` of a oneCellAnchor)."""
         if anchor_from is None or anchor_from.get("col") is None or anchor_from.get("row") is None:
             return None
         try:
@@ -130,9 +132,10 @@ class SheetPixelGrid:
             return None
         # With editAs="oneCell" a drawing keeps its own size while cells resize around
         # it, so the stored extent is what was rendered and the `to` marker can be stale.
-        extent = (transform or {}).get("ext") or {}
-        if extent.get("cx") and extent.get("cy"):
-            return PixelBox(x0, y0, x0 + self.emu(extent["cx"]), y0 + self.emu(extent["cy"]))
+        # A chart's frame may carry a zero transform and its size on the anchor alone.
+        for size in ((transform or {}).get("ext") or {}, extent or {}):
+            if size.get("cx") and size.get("cy"):
+                return PixelBox(x0, y0, x0 + self.emu(size["cx"]), y0 + self.emu(size["cy"]))
         if anchor_to is None or anchor_to.get("col") is None or anchor_to.get("row") is None:
             return None
         try:

@@ -467,3 +467,72 @@ def test_a_read_refused_while_another_writer_replaces_the_file_keeps_what_was_ke
     monkeypatch.undo()
 
     assert ask_window._kept(tmp_path) == {"opacity": 0.4, "x": 10, "y": 20}
+
+
+def test_with_nothing_picked_a_new_conversation_opens_in_the_open_workspace(tmp_path: Path) -> None:
+    # Opened from the app or the menu bar icon: no file, so nothing is scoped.
+    asked: list[tuple[str, Any]] = []
+    shown: list[str] = []
+
+    ask_window.main([], tmp_path, connect=agent_answering({}, asked),
+                    show=lambda url, home, paths: shown.append(url) or True,
+                    browse=lambda url: None)
+
+    assert asked == [("POST /v1/threads", {"scope": None})]
+    assert shown == ["http://127.0.0.1:8799/mini/t1"]
+
+
+def test_a_conversation_named_opens_as_it_is(tmp_path: Path) -> None:
+    asked: list[tuple[str, Any]] = []
+    shown: list[str] = []
+
+    ask_window.main([], tmp_path, thread="abc123", connect=agent_answering({}, asked),
+                    show=lambda url, home, paths: shown.append(url) or True,
+                    browse=lambda url: None)
+
+    assert asked == []
+    assert shown == ["http://127.0.0.1:8799/mini/abc123"]
+
+
+def test_a_conversation_id_that_is_not_one_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        ask_window.main([], tmp_path, thread="../c/x", connect=agent_answering({}, []),
+                        show=lambda url, home, paths: True, browse=lambda url: None)
+
+
+def test_ask_window_opens_with_no_file_and_with_a_conversation(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    from typer.testing import CliRunner
+
+    from graphme.cli import app
+
+    opened: list[tuple[list[str], str | None]] = []
+    monkeypatch.setattr(ask_window, "main", lambda paths, home, thread=None, server=None:
+                        opened.append((paths, thread)))
+
+    assert CliRunner().invoke(app, ["ask-window", "--home", str(tmp_path)]).exit_code == 0
+    assert CliRunner().invoke(app, ["ask-window", "--home", str(tmp_path),
+                                    "--thread", "t9"]).exit_code == 0
+    assert opened == [([], None), ([], "t9")]
+
+
+def test_a_window_told_its_server_opens_there_without_reaching_an_agent(tmp_path: Path) -> None:
+    shown: list[str] = []
+
+    def no_agent(home: Path) -> httpx.Client:
+        raise AssertionError("no agent is reached")
+
+    ask_window.main([], tmp_path, thread="t9", server="http://127.0.0.1:8766/", connect=no_agent,
+                    show=lambda url, home, paths: shown.append(url) or True,
+                    browse=lambda url: None)
+
+    assert shown == ["http://127.0.0.1:8766/mini/t9"]
+
+
+def test_the_command_that_opens_the_small_window(tmp_path: Path) -> None:
+    command = ask_window.command(tmp_path, thread="t9")
+
+    assert command[1:] == ["-m", "graphme.cli", "ask-window", "--home", str(tmp_path),
+                           "--thread", "t9"]
+    assert ask_window.command(tmp_path)[-2:] == ["--home", str(tmp_path)]

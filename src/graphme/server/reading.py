@@ -16,6 +16,7 @@ import httpx
 from graphme.adapters.rendering.browser_office import RenderedPage
 from graphme.adapters.rendering.visual_binding import pages_of, with_geometry
 from graphme.adapters.storage.assets import LocalAssetStore
+from graphme.adapters.storage.neo4j_space import Neo4jGraphSpace
 from graphme.application.document_graph import DocumentGraphBuilder
 from graphme.application.hierarchy_decisions import apply_hierarchy_decisions
 from graphme.application.ingest import format_of
@@ -48,7 +49,7 @@ class _Held(Exception):
 class Reading(SpaceJobs):
     """Each document's reading, in a worker under the shared model slots."""
 
-    def pages_of_document(self, document_id: str) -> str:
+    def pages_of_document(self, document_id: str, space: Neo4jGraphSpace | None = None) -> str:
         """The id of the file that draws the pages of a document in the graph space.
 
         A document read in this run already has them. One read before a restart opens from
@@ -61,7 +62,7 @@ class Reading(SpaceJobs):
                 session.extracted.document.id == document_id
             ):
                 return doc
-        space = self.space()
+        space = space or self.space()  # another workspace's, read beside, when given
         path = space.source_path(document_id)
         if not path:
             raise LookupError(GONE)

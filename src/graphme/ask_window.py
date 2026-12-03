@@ -265,14 +265,32 @@ def show_mini(url: str, home: Path, paths: list[str]) -> bool:
     return True
 
 
-def main(paths: list[str], home: Path, *,
+def command(home: Path, thread: str | None = None, server: str | None = None) -> list[str]:
+    """What opens the small window from another process (the menu bar icon, the app's page): a
+    new conversation in the open workspace, or `thread`; on `server` when the server itself
+    asks, which may run with no agent beside it."""
+    return [agent._python(), "-m", "graphme.cli", "ask-window", "--home", str(home),
+            *(["--thread", thread] if thread else []), *(["--server", server] if server else [])]
+
+
+def main(paths: list[str], home: Path, *, thread: str | None = None, server: str | None = None,
          connect: Callable[[Path], httpx.Client] = agent_file.connect,
          show: Callable[[str, Path, list[str]], bool] = show_mini,
          browse: Callable[[str], None] = processes.open_in_browser) -> None:
-    """The small window on a conversation about `paths`."""
+    """The small window on a conversation about `paths`; on `thread` when one is named; on a new
+    conversation in the open workspace when neither is."""
+    if thread is not None and not _THREAD_ID.fullmatch(thread):
+        raise ValueError(f"not a conversation: {thread!r}")
     whole = [str(Path(p).expanduser().resolve()) for p in paths]
+    if server and thread:  # the server named the conversation and itself: nothing to ask
+        url = f"{server.rstrip('/')}/mini/{thread}"
+        if not show(url, home, whole):
+            browse(url)
+        return
     with connect(home) as client:
-        thread = asked(client, whole)
+        if thread is None:
+            thread = (asked(client, whole) if whole
+                      else str(_posted(client, "/v1/threads", {"scope": None})["id"]))
         url = f"{str(client.base_url).rstrip('/')}/mini/{thread}"
     if not show(url, home, whole):
         browse(url)  # no webview here (Linux): the browser

@@ -59,7 +59,7 @@ class AgentState:
 class MenuEntry:
     text: str
     action: str | None
-    """open | mcp | login | quit; None for a line that only says something."""
+    """open | mini | mcp | login | quit; None for a line that only says something."""
     checked: bool = False
 
 
@@ -70,6 +70,7 @@ def agent_menu(state: AgentState) -> list[MenuEntry]:
     return [MenuEntry(said, None),
             *([MenuEntry(state.watching, None)] if state.watching else []),
             MenuEntry("Open the app", "open"),
+            MenuEntry("Open a small window", "mini"),
             MenuEntry("MCP on", "mcp", state.mcp_enabled),
             MenuEntry("Start at login", "login", state.login),
             MenuEntry("Quit completely", "quit")]
@@ -333,6 +334,9 @@ class _Icon:
                 if not (said and said.window_pid and pid_alive(said.window_pid)
                         and front(said.window_pid)):
                     _open_app(self.home)
+            elif action == "mini":
+                from graphme import ask_window
+                processes.popen(ask_window.command(self.home))
             elif action == "mcp":
                 self.client.put("/v1/mcp", json={"enabled": not self.state.mcp_enabled})
             elif action == "login":

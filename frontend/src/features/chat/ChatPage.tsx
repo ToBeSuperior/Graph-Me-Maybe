@@ -2,12 +2,12 @@
 // and the document picked from a turn on the right. On a narrow screen the conversations are a
 // menu and the document a sheet. A conversation asks about its scope -- every document, or those
 // chosen in it or dropped on its box -- and keeps it from turn to turn.
-import { FolderSearch, MessagesSquare, Plus } from 'lucide-react';
+import { FolderSearch, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, call, errorText } from '../../api/client';
-import { Empty, Sheet, Skeleton, Spinner } from '../../components/ui';
-import { shownName } from '../../lib/format';
+import { Button, Empty, Sheet, Skeleton, Spinner } from '../../components/ui';
+import { cn, shownName } from '../../lib/format';
 import { citedFiles, hopTrail } from '../../lib/hops';
 import { useT } from '../../lib/i18n';
 import { useMediaQuery } from '../../lib/useMediaQuery';
@@ -36,13 +36,16 @@ export function ChatPage({ id }: { id: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const narrow = useMediaQuery('(max-width: 1023px)');
+  // The conversations column, hidden or shown as the reader left it (this browser only).
+  const [listed, setListed] = useState(() => { try { return localStorage.getItem('chat-list') !== 'hidden'; } catch { return true; } });
+  const showList = (on: boolean) => { setListed(on); try { localStorage.setItem('chat-list', on ? 'shown' : 'hidden'); } catch { /* storage off */ } };
   const [selected, setSelected] = useState<Picked | null>(null);
   /** Picked by the reader -- then a turn arriving does not move the preview. */
   const picked = useRef(false);
   /** How many citations were followed: each opens the preview afresh, on the cited passage. */
   const [cites, setCites] = useState(0);
   const chat = useConversation(id, { openThere: (made) => navigate(`/c/${made}`), onAsk: () => { picked.current = false; } });
-  const { thread, map, build, kept, here, stamp, dropped, queued, end, all, latest, last, running, askNow } = chat;
+  const { thread, map, build, kept, stamp, dropped, queued, end, all, latest, last, running, askNow } = chat;
 
   // The first question an address brought, asked once the conversation and the graph are known.
   const asking = (location.state as Asking | null)?.ask;
@@ -83,7 +86,7 @@ export function ChatPage({ id }: { id: string }) {
   }
 
   const groups = [...new Set(dropped.elsewhere.map((e) => e.workspace))];
-  const note = (dropped.waiting || queued || groups.length || !here) && (
+  const note = (dropped.waiting || queued || groups.length || !chat.askedHere) && (
     <div className="flex flex-col gap-1">
       {dropped.waiting && <span role="status" className="inline-flex items-center gap-1.5"><Spinner className="size-3.5 shrink-0 text-accent" />{build && build.total ? t('scopeBuilding', build.done, build.total) : t('scopePreparing')}{queued && ` · ${t('askWhenReady')}`}</span>}
       {groups.map((ws) => (
@@ -92,7 +95,7 @@ export function ChatPage({ id }: { id: string }) {
           <button type="button" className="font-medium text-accent-fg hover:underline" onClick={() => dropped.askThere(ws)}>{t('askThere')}</button>
         </span>
       ))}
-      {kept && !here && <span>{t('threadWorkspace', chat.shownWorkspace(kept.workspace))}</span>}
+      {kept && !chat.askedHere && <span>{t('threadWorkspace', chat.shownWorkspace(kept.workspace))}</span>}
     </div>
   );
   const pickedTurn = selected ? all[selected.turn] : undefined;
@@ -101,18 +104,30 @@ export function ChatPage({ id }: { id: string }) {
   );
 
   return (
-    <div className="grid h-full grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)_minmax(380px,42%)]">
-      <aside className="hidden min-h-0 flex-col border-r border-line bg-subtle/50 lg:flex" aria-label={t('recent')}>
-        <div className="p-3">
-          <Link to="/" className="flex h-8 items-center gap-2 rounded-md border border-line bg-panel px-2.5 text-sm font-medium hover:bg-hover">
+    <div className={cn('grid h-full grid-cols-1', listed ? 'lg:grid-cols-[220px_minmax(0,1fr)_minmax(380px,42%)]' : 'lg:grid-cols-[minmax(0,1fr)_minmax(380px,42%)]')}>
+      {listed && <aside className="hidden min-h-0 flex-col border-r border-line bg-subtle/50 lg:flex" aria-label={t('recent')}>
+        <div className="flex items-center gap-1 p-3">
+          <Link to="/" className="flex h-8 flex-1 items-center gap-2 rounded-md border border-line bg-panel px-2.5 text-sm font-medium hover:bg-hover">
             <Plus className="size-4" />{t('newQuestion')}
           </Link>
+          <Button variant="ghost" size="icon-sm" aria-label={t('recentHide')} title={t('recentHide')} onClick={() => showList(false)}>
+            <PanelLeftClose className="size-4" />
+          </Button>
         </div>
         <h2 className="px-4 pb-1 text-2xs font-medium tracking-wide text-faint uppercase">{t('recent')}</h2>
         <ThreadList current={id} />
-      </aside>
+      </aside>}
       <div className="flex min-h-0 flex-col">
         {narrow && <div className="flex items-center gap-2 border-b border-line px-4 py-2"><ThreadMenu /><span className="truncate text-sm font-medium">{kept?.title}</span></div>}
+        {!narrow && !listed && (
+          <div className="flex items-center gap-1 px-3 pt-3">
+            <Button variant="ghost" size="icon-sm" aria-label={t('recentShow')} title={t('recentShow')} onClick={() => showList(true)}>
+              <PanelLeftOpen className="size-4" />
+            </Button>
+            <ThreadMenu small />
+            <span className="truncate text-sm font-medium">{kept?.title}</span>
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-4 sm:px-6">
             {!kept ? <div className="space-y-3"><Skeleton className="h-10" /><Skeleton className="h-24" /></div>
@@ -133,6 +148,7 @@ export function ChatPage({ id }: { id: string }) {
             onAsk={chat.askBox}
             onRemove={chat.removeScope}
             onDrop={dropped.drop}
+            onPick={dropped.pick}
           />
         </div>
       </div>

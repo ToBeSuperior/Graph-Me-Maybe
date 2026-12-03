@@ -176,12 +176,15 @@ become the scope; in the app's own window a file no graph
 holds is built into the workspace open first, and the question waits for it; one another workspace
 holds is offered to be asked there. A chip's × takes it off.
 
-**The period.** Beside the box, **Period** keeps a question to documents of some dates -- a mail
-by when it was sent, a file by when it was last changed: the last week, month, 3 months or year,
-or two days chosen. Left at **All dates** (the default), every document is searched, and a
-period the question names ("3분기 영업이익", "지난달 회의") still steers it: the question is
-searched as written beside the queries made from it, and the answer keeps to the period asked.
-A chosen period holding no document searches every date and says so.
+**The period.** Every document is searched, and a period the question names ("3분기 영업이익",
+"지난달 회의") steers it -- a mail by when it was sent, a file by when it was last changed: the
+question is searched as written beside the queries made from it, and the answer keeps to the
+period asked. There is nothing to pick beside the box.
+
+**The Universe workspace.** The default: a conversation begun in it asks every workspace at
+once, mail too, and is listed wherever you are. Documents are added and managed in the
+workspace last opened. The workspace menu marks the one the app opens on with **(default)**,
+and **Open the app on this workspace** makes another the default.
 
 **The answer.** Written from the documents found, in the question's language (English
 when the question has none — only numbers or codes). It starts collapsed to four lines. A `[file

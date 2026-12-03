@@ -356,9 +356,30 @@ export interface paths {
         /**
          * Workspace Open
          * @description `workspace`'s graph opened in place of the one open -- refused (409) while a build,
-         *     a reading or an export runs.
+         *     a reading or an export runs. "universe": every workspace asked at once, the graph
+         *     open kept for what is managed.
          */
         post: operations["workspace_open_v1_workspaces__workspace__open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Workspace Default
+         * @description What the app opens at its start: "universe" or a workspace.
+         */
+        put: operations["workspace_default_v1_workspaces_default_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -429,6 +450,28 @@ export interface paths {
          */
         put: operations["login_item_change_v1_login_item_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mini": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mini Window
+         * @description The small window, above the others, on a conversation or a new one begun here in the
+         *     open workspace: a process of its own, as the right-click and the menu bar icon open it,
+         *     told this server's address -- one run with no agent beside it too.
+         */
+        post: operations["mini_window_v1_mini_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -882,7 +925,7 @@ export interface paths {
         /**
          * Document File
          * @description The file that draws a document's pages, drawn again if this start has not: no
-         *     model is called -- its outline is the one in the space.
+         *     model is called -- its outline is the one in the space (`workspace`'s, when named).
          */
         post: operations["document_file_v1_documents__document_id__file_post"];
         delete?: never;
@@ -1244,8 +1287,9 @@ export interface paths {
         };
         /**
          * Threads
-         * @description The conversations kept for `workspace` (the open one when not given), the latest
-         *     changed first; a file that cannot be read is left out.
+         * @description The conversations kept for `workspace` (the open one when not given, with those asking
+         *     every workspace), the latest changed first; a file that cannot be read is left out.
+         *     `every`: each workspace's and the universe's, each naming its workspace.
          */
         get: operations["threads_v1_threads_get"];
         put?: never;
@@ -1740,6 +1784,11 @@ export interface components {
             /** Similar */
             similar: components["schemas"]["SimilarLink"][];
         };
+        /** DefaultWorkspace */
+        DefaultWorkspace: {
+            /** Workspace */
+            workspace: string;
+        };
         /** Deleted */
         Deleted: {
             /** Deleted */
@@ -2060,6 +2109,11 @@ export interface components {
             /** Changes */
             changes?: boolean | null;
         };
+        /** MiniWindowOpen */
+        MiniWindowOpen: {
+            /** Thread */
+            thread?: string | null;
+        };
         /** NewThread */
         NewThread: {
             /** Scope */
@@ -2375,6 +2429,8 @@ export interface components {
             updated_at: number;
             /** Turns */
             turns: number;
+            /** Workspace */
+            workspace?: string | null;
         };
         /** ThreadTurn */
         ThreadTurn: {
@@ -2610,6 +2666,16 @@ export interface components {
             available: boolean;
             /** Active */
             active?: string | null;
+            /**
+             * Default
+             * @default universe
+             */
+            default: string;
+            /**
+             * Universe
+             * @default false
+             */
+            universe: boolean;
             /**
              * Mcp Enabled
              * @default true
@@ -3220,6 +3286,39 @@ export interface operations {
             };
         };
     };
+    workspace_default_v1_workspaces_default_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefaultWorkspace"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Workspaces"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mail_accounts_v1_mail_accounts_get: {
         parameters: {
             query?: never;
@@ -3334,6 +3433,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LoginItem"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mini_window_v1_mini_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MiniWindowOpen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -4009,7 +4139,9 @@ export interface operations {
     };
     document_file_v1_documents__document_id__file_post: {
         parameters: {
-            query?: never;
+            query?: {
+                workspace?: string | null;
+            };
             header?: never;
             path: {
                 document_id: string;
@@ -4587,6 +4719,7 @@ export interface operations {
         parameters: {
             query?: {
                 workspace?: string | null;
+                every?: boolean;
             };
             header?: never;
             path?: never;

@@ -64,6 +64,7 @@ class CellRangePlacer:
             anchor_from=mapping("anchor_from"),
             anchor_to=mapping("anchor_to"),
             transform=mapping("transform"),
+            extent=mapping("extent"),
         )
 
 

@@ -23,7 +23,7 @@ export const Preview = memo(function Preview({ row, question }: { row: Row; ques
   const { lang } = useLang();
   const { doc } = row.entry;
   const format = formatOf(doc.label);
-  const { doc: demoDoc, sheets, pagesOfNodes, boxes, error } = usePages(doc.id, format !== 'eml');
+  const { doc: demoDoc, sheets, pagesOfNodes, boxes, error } = usePages(doc.id, format !== 'eml', doc.workspace);
   const [passage, setPassage] = useState(0);
   const [page, setPage] = useState<number | null>(null);
 
@@ -107,7 +107,7 @@ export const Preview = memo(function Preview({ row, question }: { row: Row; ques
       </section>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
-        {format === 'eml' ? <MailPreview id={doc.id} /> : error || !demoDoc || !sheets || !pages.length ? (
+        {format === 'eml' ? <MailPreview id={doc.id} workspace={doc.workspace} /> : error || !demoDoc || !sheets || !pages.length ? (
           <PagesPending error={error as Error | null} sheets={sheets} />
         ) : (
           <>
@@ -122,8 +122,8 @@ export const Preview = memo(function Preview({ row, question }: { row: Row; ques
 });
 
 /** A mail message has no pages to draw: the message itself is shown, as on its own page. */
-function MailPreview({ id }: { id: string }) {
-  const graph = useDocumentGraph(id);
+function MailPreview({ id, workspace }: { id: string; workspace?: string | null }) {
+  const graph = useDocumentGraph(id, workspace);
   return graph.data ? <MailContent id={id} graph={graph.data} className="min-h-0 flex-1 overflow-y-auto px-1" />
     : <PagesPending error={graph.error as Error | null} sheets={undefined} />;
 }

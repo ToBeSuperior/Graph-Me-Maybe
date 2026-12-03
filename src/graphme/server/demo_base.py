@@ -47,7 +47,7 @@ from graphme.server.search_models import SearchModels
 from graphme.server.subscription_accounts import SubscriptionAccounts
 from graphme.server.threads import ThreadStore
 from graphme.server.watch import Watcher
-from graphme.server.workspaces import Workspaces
+from graphme.server.workspaces import UNIVERSE, Workspaces
 
 if TYPE_CHECKING:
     from graphme.server.state import Demo
@@ -59,9 +59,10 @@ class DemoBase:
     def __init__(
         self, settings: Settings, renderer: PageRenderer, root: Path | None = None
     ) -> None:
-        # The app's own Neo4j keeps every workspace's graph; the one open when the app ended opens.
+        # The app's own Neo4j keeps every workspace's graph; the default opens (`Workspaces.start`).
         self.workspaces = Workspaces(settings.local_neo4j) if settings.local_neo4j else None
         if self.workspaces is not None:
+            self.workspaces.start()  # the default: the universe, or a workspace opened
             settings = state._in_workspace(settings, self.workspaces, self.workspaces.active)
         # The same settings build-graph reads: model, endpoint, readings. A demo that picked its
         # own defaults showed an outline the pipeline would not have produced.
@@ -168,8 +169,13 @@ class DemoBase:
     def threads(self, workspace: str | None = None) -> ThreadStore:
         """The conversations kept for `workspace` (the open one when None): beside its crops,
         in its folder in the home, the home's own graph's in `<home>/.graphme/threads`.
-        LookupError for a workspace there is none of."""
+        LookupError for a workspace there is none of. `UNIVERSE`'s, which ask every workspace,
+        in `<home>/.graphme/universe/threads`."""
         settings = self.settings
+        if workspace == UNIVERSE:
+            if self.workspaces is None:
+                raise LookupError(workspace)
+            return ThreadStore(self.workspaces.home / ".graphme" / "universe" / "threads")
         if workspace is not None and self.workspaces is not None:
             self.workspaces.item(workspace)
             settings = state._in_workspace(settings, self.workspaces, workspace)
@@ -179,7 +185,7 @@ class DemoBase:
         """The store holding `thread_id`, whichever workspace it asks; KeyError for none."""
         names = [self.settings.workspace]
         if self.workspaces is not None:
-            names += [item["id"] for item in self.workspaces.listed()["items"]]
+            names += [item["id"] for item in self.workspaces.listed()["items"]] + [UNIVERSE]
         for name in dict.fromkeys(names):
             store = self.threads(name)
             if store.has(thread_id):

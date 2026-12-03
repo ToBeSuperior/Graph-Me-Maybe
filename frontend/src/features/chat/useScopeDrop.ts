@@ -102,11 +102,8 @@ export function useScopeDrop({ active, onScope }: {
     }
   }, [t]);
 
-  const drop = useCallback((data: DataTransfer) => {
-    // read now: a drop's data is emptied once its event is over
-    const paths = [...data.files].map(pathOf).filter((p): p is string => !!p);
-    const files = paths.length ? null : droppedFiles(data.items);
-    const ask = (into: string) => (files ? byUpload(files, into) : byPaths(paths, into));
+  /** What was dropped or picked, asked about: in the workspace open, or another for a mail one. */
+  const send = useCallback((ask: (into: string) => Promise<void>) => {
     if (!inMail) { void run(() => ask(active)); return; }
     // A mail workspace follows its mailbox alone: what was dropped is asked in another one --
     // files it already holds found there, the rest built into it once it is open.
@@ -116,7 +113,21 @@ export function useScopeDrop({ active, onScope }: {
       client.setQueryData(keys.workspaces, listed);
       await ask(other.id);
     }) } });
-  }, [active, byPaths, byUpload, client, inMail, other, run, t]);
+  }, [active, client, inMail, other, run, t]);
+
+  const drop = useCallback((data: DataTransfer) => {
+    // read now: a drop's data is emptied once its event is over
+    const paths = [...data.files].map(pathOf).filter((p): p is string => !!p);
+    const files = paths.length ? null : droppedFiles(data.items);
+    send((into) => (files ? byUpload(files, into) : byPaths(paths, into)));
+  }, [byPaths, byUpload, send]);
+
+  /** Files picked with the paperclip: by their paths in the app's window, else uploaded. */
+  const pick = useCallback((list: File[]) => {
+    const paths = list.map(pathOf).filter((p): p is string => !!p);
+    const files = Promise.resolve(list.map((file) => ({ file, path: file.name })));
+    send((into) => (paths.length === list.length ? byPaths(paths, into) : byUpload(files, into)));
+  }, [byPaths, byUpload, send]);
 
   /** The files another workspace holds, asked there. */
   const askThere = useCallback((workspace: string) => {
@@ -129,5 +140,5 @@ export function useScopeDrop({ active, onScope }: {
    * dropped paths are: built first into the workspace open when it may take them. */
   const askPaths = useCallback((paths: string[]) => run(() => byPaths(paths)), [byPaths, run]);
 
-  return { drop, waiting, elsewhere, askThere, askPaths };
+  return { drop, pick, waiting, elsewhere, askThere, askPaths };
 }

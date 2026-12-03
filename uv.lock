@@ -436,7 +436,7 @@ wheels = [
 
 [[package]]
 name = "graph-me-maybe"
-version = "0.2.15"
+version = "0.2.16"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

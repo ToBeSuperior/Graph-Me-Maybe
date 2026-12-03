@@ -80,34 +80,15 @@ test('a passage count chosen in the box is what the next turn asks with', async 
   await expect.poll(() => fake.topK).toEqual([5, 10]);
 });
 
-test('a period chosen beside the box is what the next turn is kept to', async ({ page }) => {
+test('no period is chosen beside the box: a period the question names steers the search', async ({ page }) => {
   const fake = await fakeApi(page);
-  await page.goto(`/?q=${encodeURIComponent('시험 압력은?')}&k=5`);
-  await expect(page.getByRole('tree')).toBeVisible();
-  await page.getByRole('combobox', { name: '기간' }).selectOption({ label: '직접 지정' });
-  await page.getByLabel('시작일').fill('2026-09-01');
-  await page.getByLabel('종료일').fill('2026-11-30');
-  await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('유지 시간은?');
-  await page.keyboard.press('Enter');
-  await expect.poll(() => fake.turns.at(-1)?.period).toEqual({ since: '2026-09-01', until: '2026-11-30', read_period: false });
-  await expect(page.getByRole('status').filter({ hasText: /→/ })).toHaveCount(0);  // that turn has ended
-  // left at "from the question", nothing is sent: the server reads the question
-  await page.getByRole('combobox', { name: '기간' }).selectOption({ label: '기간: 질문에서' });
+  await page.goto('/');
+  await expect(page.getByRole('combobox', { name: '기간' })).toHaveCount(0);
   await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('지난달 유지 시간은?');
   await page.keyboard.press('Enter');
   await expect.poll(() => fake.turns.at(-1)?.question).toBe('지난달 유지 시간은?');
   expect(fake.turns.at(-1)?.period).toEqual({});
-});
-
-test('a period chosen on the home box keeps the first turn to it', async ({ page }) => {
-  const fake = await fakeApi(page);
-  await page.goto('/');
-  await page.getByRole('combobox', { name: '기간' }).selectOption({ label: '최근 1개월' });
-  await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('유지 시간은?');
-  await page.keyboard.press('Enter');
-  await expect.poll(() => fake.turns.at(-1)?.question).toBe('유지 시간은?');
-  const kept = fake.turns.at(-1)?.period as { since?: string; until?: string };
-  expect(kept.since && kept.until && kept.since < kept.until).toBeTruthy();
+  await expect(page.getByRole('combobox', { name: '기간' })).toHaveCount(0);
 });
 
 test('a reload shows what was found and answered without asking again', async ({ page }) => {
@@ -132,7 +113,7 @@ test('a conversation goes on: a follow-up is its next turn, and each citation mo
   // Each turn keeps the graph's fingerprint it was asked of.
   expect(fake.turns.every((turn) => !!turn.stamp)).toBe(true);
   // The conversation is listed under its first question.
-  await expect(page.getByRole('list', { name: '대화' }).getByRole('link', { name: '시험 압력은?' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: '대화' }).getByRole('link', { name: '시험 압력은?' })).toBeVisible();
 
   const first = page.getByRole('article').first();
   await first.getByRole('button', { name: 'PROC-2_가상 절차서.docx' }).click();
@@ -154,13 +135,13 @@ test('“ask only this” puts the document in the scope, and the next turn asks
   await page.getByRole('menuitem', { name: '이 문서만 계속 묻기' }).click();
   const scope = page.getByRole('group', { name: '질문 범위' });
   await expect(scope).toContainText('PROC-2_가상 절차서');
-  await expect(scope).not.toContainText('모든 문서');
   await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('유지 시간은?');
   await page.keyboard.press('Enter');
   await expect.poll(() => fake.turns.map((turn) => turn.only)).toEqual([null, ['proc']]);
-  // Its × gives the conversation every document again.
+  // Its × gives the conversation every document again: no chip is left.
   await scope.getByRole('button', { name: /범위에서 빼기/ }).click();
-  await expect(scope).toContainText('모든 문서');
+  await expect(scope).not.toContainText('PROC-2_가상 절차서');
+  await expect.poll(() => fake.threads.t1.scope).toBeNull();
 });
 
 test('a reply that cannot be read still shows the turn the server kept', async ({ page }) => {
@@ -186,8 +167,8 @@ test('“ask again without this” leaves the document out of that turn alone', 
   await expect.poll(() => fake.turns.map((turn) => [turn.question, turn.exclude])).toEqual(
     [['시험 압력은?', null], ['시험 압력은?', ['proc']]]);
   await expect(page.getByText('관련 문서 없음')).toBeVisible();
-  // The conversation still asks about every document.
-  await expect(page.getByRole('group', { name: '질문 범위' })).toContainText('모든 문서');
+  // The conversation still asks about every document: no document chip.
+  await expect(page.getByRole('group', { name: '질문 범위' })).not.toContainText('PROC-2_가상 절차서');
   expect(fake.threads.t1.scope).toBeNull();
   // That turn asked again still leaves the document out.
   await page.getByRole('button', { name: '더 넓게 찾기' }).click();
@@ -1310,4 +1291,118 @@ test('the links map opens as a sky in 3D, and a flat map chosen stays chosen', a
   await expect(page.getByRole('button', { name: '회전' })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('group', { name: '보기' }).getByRole('button', { name: '2d' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the top bar opens the conversation, or a new one, in the small window', async ({ page }) => {
+  const fake = await fakeApi(page);
+  fake.threads.t9 = { id: 't9', title: '', scope: null, workspace: 'default', turns: [], created_at: 1, updated_at: 1 };
+  await page.goto('/');
+  await page.getByRole('button', { name: '작은 창으로 열기' }).click();
+  await expect.poll(() => fake.minis).toEqual([{}]);
+  await page.goto('/c/t9');
+  await page.getByRole('button', { name: '작은 창으로 열기' }).click();
+  await expect.poll(() => fake.minis).toEqual([{}, { thread: 't9' }]);
+});
+
+test('the small window begins a conversation in the workspace chosen in it', async ({ page }) => {
+  const fake = await fakeApi(page);
+  fake.threads.t9 = { id: 't9', title: '', scope: null, workspace: 'default', turns: [], created_at: 1, updated_at: 1 };
+  await page.goto('/mini/t9');
+  const choice = page.getByRole('combobox', { name: '이 워크스페이스에서 새 대화' });
+  await expect(choice).toHaveValue('default');
+  await choice.selectOption({ label: 'Invented audits' });
+  await expect(page).toHaveURL(/\/mini\/t2$/);
+  expect(fake.threads.t2.workspace).toBe('w2');
+  await expect(choice).toHaveValue('w2');
+});
+
+test('the paperclip picks files to ask about, as a drop does', async ({ page }) => {
+  const fake = await fakeApi(page);
+  await page.goto(`/?q=${encodeURIComponent('시험 압력은?')}&k=5`);
+  await expect(page).toHaveURL(/\/c\/t1$/);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '파일 첨부 — 고른 파일이 질문 범위가 됩니다' }).click();
+  await (await chooser).setFiles({ name: 'Invented memo.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
+  await expect.poll(() => fake.uploaded).toContain('Invented memo.docx');
+});
+
+test('the small window lists the conversations and opens one in itself', async ({ page }) => {
+  const fake = await fakeApi(page);
+  fake.threads.t8 = { id: 't8', title: '가상 이전 대화', scope: null, workspace: 'default', turns: [], created_at: 1, updated_at: 1 };
+  fake.threads.t9 = { id: 't9', title: '', scope: null, workspace: 'default', turns: [], created_at: 1, updated_at: 2 };
+  await page.goto('/mini/t9');
+  await page.getByRole('button', { name: '대화' }).click();
+  await page.getByRole('menuitem', { name: '가상 이전 대화' }).click();
+  await expect(page).toHaveURL(/\/mini\/t8$/);
+});
+
+test('the conversations column folds away and comes back, as Claude lets it', async ({ page }) => {
+  await fakeApi(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(`/?q=${encodeURIComponent('시험 압력은?')}&k=5`);
+  await expect(page).toHaveURL(/\/c\/t1$/);
+  const column = page.getByRole('complementary', { name: '대화' });
+  await expect(column).toBeVisible();
+  await page.getByRole('button', { name: '대화 목록 숨기기' }).click();
+  await expect(column).toHaveCount(0);
+  await page.getByRole('button', { name: '대화', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: '새 대화' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '대화 목록 보기' }).click();
+  await expect(column).toBeVisible();
+});
+
+test('the universe workspace is the default: marked so, asked when open, and another may be made default', async ({ page }) => {
+  const fake = await fakeApi(page);
+  Object.assign(fake.workspaces, { default: 'universe', universe: true });
+  fake.threads.t9 = { id: 't9', title: '', scope: null, workspace: 'default', turns: [], created_at: 1, updated_at: 1 };
+  await page.goto('/');
+  const menu = page.getByRole('button', { name: '워크스페이스: Universe workspace (default)' });
+  await expect(menu).toBeVisible();
+  await menu.click();
+  await page.getByRole('menuitemradio', { name: 'Invented audits' }).click();
+  await expect(page.getByRole('button', { name: '워크스페이스: Invented audits' })).toBeVisible();
+  await page.getByRole('button', { name: '워크스페이스: Invented audits' }).click();
+  await page.getByRole('menuitem', { name: '앱을 열 때 이 워크스페이스로 시작' }).click();
+  await expect(page.getByRole('button', { name: '워크스페이스: Invented audits (default)' })).toBeVisible();
+  await page.goto('/mini/t9');
+  await page.getByRole('combobox', { name: '이 워크스페이스에서 새 대화' }).selectOption({ label: 'Universe workspace' });
+  await expect(page).toHaveURL(/\/mini\/t\d+$/);
+  expect(Object.values(fake.threads).some((t) => t.workspace === 'universe')).toBe(true);
+});
+
+test('conversations are listed by workspace, the universe first, five each with the rest behind “…”', async ({ page }) => {
+  const fake = await fakeApi(page);
+  for (let i = 1; i <= 7; i++) fake.threads[`u${i}`] = { id: `u${i}`, title: `가상 전체 대화 ${i}`, scope: null, workspace: 'universe', turns: [], created_at: 1, updated_at: 100 - i };
+  fake.threads.a1 = { id: 'a1', title: '가상 감사 대화', scope: null, workspace: 'w2', turns: [], created_at: 1, updated_at: 50 };
+  await page.goto('/');
+  const universe = page.getByRole('region', { name: 'Universe workspace' });
+  const audits = page.getByRole('region', { name: 'Invented audits' });
+  await expect(universe.getByRole('link')).toHaveCount(5);
+  await expect(audits.getByRole('link', { name: '가상 감사 대화' })).toBeVisible();
+  await universe.getByRole('button', { name: '… 2개 더' }).click();
+  await page.getByRole('menuitem', { name: '가상 전체 대화 7' }).click();
+  await expect(page).toHaveURL(/\/c\/u7$/);
+  // The small window's menu: the same groups, the rest shown in place.
+  await page.goto('/mini/a1');
+  await page.getByRole('button', { name: '대화', exact: true }).click();
+  const group = page.getByRole('group', { name: 'Universe workspace' });
+  await expect(group.getByRole('menuitem')).toHaveCount(6);
+  await group.getByRole('menuitem', { name: '… 2개 더' }).click();
+  await page.getByRole('menuitem', { name: '가상 전체 대화 6' }).click();
+  await expect(page).toHaveURL(/\/mini\/u6$/);
+});
+
+test('a conversation asking another workspace names its documents from that workspace', async ({ page }) => {
+  const fake = await fakeApi(page);
+  fake.threads.t9 = { id: 't9', title: '감사 질문', scope: ['audit'], workspace: 'w2', turns: [], created_at: 1, updated_at: 1 };
+  await page.goto('/c/t9');
+  await expect(page.getByRole('group', { name: '질문 범위' })).toContainText('가상 감사 보고서');
+});
+
+test('the home page says every workspace is searched while the universe is open', async ({ page }) => {
+  const fake = await fakeApi(page);
+  Object.assign(fake.workspaces, { default: 'universe', universe: true });
+  await page.goto('/');
+  await expect(page.getByText('모든 워크스페이스(2개)에서 찾습니다', { exact: false })).toBeVisible();
 });

@@ -2,13 +2,12 @@
 // above the question (every document, or the documents chosen, each taken off with its ×), and
 // files dropped on it becoming the scope.
 import { ArrowRight, Files, Paperclip, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '../../components/ui';
 import { cn, shownName } from '../../lib/format';
 import { useT } from '../../lib/i18n';
 import { DEFAULT_K, QUESTION_CHARS, TOP_K } from '../search/SearchBox';
-import { periodAsked, type PeriodAsked, type PeriodChoice } from './period';
-import { PeriodDates, PeriodSelect } from './PeriodPicker';
+import type { PeriodAsked } from './period';
 
 /** Past this many documents the scope is one chip, its names in its tip. */
 const CHIPS_SHOWN = 3;
@@ -24,7 +23,7 @@ export function withoutDocument(scope: string[] | null, id: string) {
   return rest.length ? rest : null;
 }
 
-export function Composer({ scope, note, busy = false, compact = false, autoFocus = false, onAsk, onRemove, onDrop }: {
+export function Composer({ scope, note, busy = false, compact = false, autoFocus = false, onAsk, onRemove, onDrop, onPick }: {
   /** The documents asked about; null for every one. */
   scope: ScopeChip[] | null;
   /** Said under the chips: a build the question waits for, files held elsewhere. */
@@ -37,15 +36,17 @@ export function Composer({ scope, note, busy = false, compact = false, autoFocus
   /** One document taken off the scope; null takes the whole scope off. */
   onRemove?: (id: string | null) => void;
   onDrop?: (data: DataTransfer) => void;
+  /** Files picked with the paperclip: asked about as dropped files are. */
+  onPick?: (files: File[]) => void;
 }) {
   const t = useT();
   const [text, setText] = useState('');
   const [k, setK] = useState(DEFAULT_K);
   const [over, setOver] = useState(false);
-  const [period, setPeriod] = useState<PeriodChoice>({ kind: 'all' });
+  const fileInput = useRef<HTMLInputElement>(null);
   const send = () => {
     if (!text.trim() || busy) return;
-    onAsk(text.trim(), k, periodAsked(period));
+    onAsk(text.trim(), k, {});  // a period the question names steers the search
     setText('');
   };
   const chip = (key: string, label: ReactNode, title: string, remove?: () => void) => (
@@ -70,8 +71,20 @@ export function Composer({ scope, note, busy = false, compact = false, autoFocus
         over ? 'border-accent bg-accent-soft' : 'border-line')}
     >
       <div className="flex flex-wrap items-center gap-1.5 pb-1.5" aria-label={t('scope')} role="group">
-        <Paperclip className="size-3.5 text-faint" aria-hidden />
-        {!scope ? chip('all', t('scopeAll'), t('scopeAll'))
+        {onPick ? (
+          <>
+            <button type="button" aria-label={t('scopeAttach')} title={t('scopeAttach')} onClick={() => fileInput.current?.click()}
+              className="rounded-md p-1 text-faint hover:bg-hover hover:text-fg">
+              <Paperclip className="size-3.5" />
+            </button>
+            <input ref={fileInput} type="file" multiple hidden onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = '';
+              if (files.length) onPick(files);
+            }} />
+          </>
+        ) : <Paperclip className="size-3.5 text-faint" aria-hidden />}
+        {!scope ? null
           : scope.length > CHIPS_SHOWN ? chip('many', <><Files className="mr-1 inline size-3" />{t('scopeDocs', scope.length)}</>,
             scope.map((s) => shownName(s.label)).join('\n'), () => onRemove?.(null))
           : scope.map((s) => chip(s.id, shownName(s.label), shownName(s.label), () => onRemove?.(s.id)))}
@@ -88,7 +101,6 @@ export function Composer({ scope, note, busy = false, compact = false, autoFocus
           aria-label={t('askPlaceholder')}
           className="h-8 min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-faint"
         />
-        <PeriodSelect value={period} onChange={setPeriod} />
         {!compact && (
           <label className="flex shrink-0 items-center gap-1 text-xs text-faint" title={t('topKTip')}>
             <span className="hidden sm:inline">{t('topK')}</span>
@@ -102,7 +114,6 @@ export function Composer({ scope, note, busy = false, compact = false, autoFocus
           <ArrowRight className="size-3.5" />
         </Button>
       </div>
-      <PeriodDates value={period} onChange={setPeriod} />
       {text.length >= QUESTION_CHARS && <p role="status" className="text-2xs text-danger-fg">{t('questionTooLong', QUESTION_CHARS)}</p>}
     </form>
   );

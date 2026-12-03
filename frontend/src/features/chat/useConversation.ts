@@ -8,7 +8,7 @@ import { api, call, errorText } from '../../api/client';
 import type { TrailDoc } from '../../lib/hops';
 import { useT } from '../../lib/i18n';
 import { graphStamp } from '../../lib/kept';
-import { keys, useBuild, useCorpusMap, useThread, useWorkspaces } from '../../lib/queries';
+import { keys, UNIVERSE, useBuild, useCorpusMap, useThread, useWorkspaceMap, useWorkspaces } from '../../lib/queries';
 import { withDocument, withoutDocument } from './Composer';
 import type { TurnShape } from './Turn';
 import { useScopeDrop } from './useScopeDrop';
@@ -39,8 +39,13 @@ export function useConversation(id: string, { openThere, onAsk }: {
   const active = workspaces.data?.active ?? kept?.workspace ?? '';
   // A fingerprint is of the graph open: it says nothing of a conversation asking another.
   const here = !!kept && kept.workspace === active;
+  /** Asking what the app asks now: the workspace open, or every one while the universe is. */
+  const askedHere = !!kept && kept.workspace === (workspaces.data?.universe ? UNIVERSE : active);
   const stamp = useMemo(() => (map.data && here ? graphStamp(map.data) : null), [map.data, here]);
-  const labels = useMemo(() => new Map(map.data?.documents.map((d) => [d.id, d.label])), [map.data]);
+  // A scope's names from the graph the conversation asks: the one open, or another read beside.
+  const elsewhere = useWorkspaceMap(kept && !here && kept.workspace !== UNIVERSE && kept.scope?.length ? kept.workspace : null);
+  const named = here ? map.data : elsewhere.data;
+  const labels = useMemo(() => new Map(named?.documents.map((d) => [d.id, d.label])), [named]);
 
   const askNow = useCallback((question: string, documents?: number, exclude?: string[], period?: PeriodAsked) => {
     said.current.onAsk?.();
@@ -89,11 +94,11 @@ export function useConversation(id: string, { openThere, onAsk }: {
     (dropped.waiting ? setQueued({ question, documents, period }) : askNow(question, documents, undefined, period));
   /** A scope chip taken off; none named, every document. */
   const removeScope = (doc: string | null) => { void setScope(doc ? withoutDocument(kept?.scope ?? null, doc) : null).catch(() => {}); };
-  const shownWorkspace = (ws: string) => workspaces.data?.items?.find((i) => i.id === ws)?.name ?? ws;
+  const shownWorkspace = (ws: string) => (ws === UNIVERSE ? t('universe') : workspaces.data?.items?.find((i) => i.id === ws)?.name ?? ws);
   const scope = kept?.scope ? kept.scope.map((d) => ({ id: d, label: labels.get(d) ?? d })) : null;
 
   return {
-    thread, map, build, kept, here, stamp, dropped, queued, end,
+    thread, map, build, kept, here, askedHere, stamp, dropped, queued, end,
     live, showLive, all, latest, last, running, stage: (i: number) => (showLive && i === latest ? live.stage : undefined),
     askNow, askBox, stop, only, without, removeScope, shownWorkspace, scope,
   };

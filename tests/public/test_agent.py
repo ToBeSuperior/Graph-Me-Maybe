@@ -18,6 +18,7 @@ def test_the_menu_says_the_state_and_offers_each_switch() -> None:
     assert entries[0] == agent.MenuEntry("Running · Invented main · MCP on", None)
     assert [(e.text, e.action, e.checked) for e in entries[1:]] == [
         ("Open the app", "open", False),
+        ("Open a small window", "mini", False),
         ("MCP on", "mcp", True),
         ("Start at login", "login", False),
         ("Quit completely", "quit", False),

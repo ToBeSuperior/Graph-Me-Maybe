@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import { Button, Empty, Skeleton } from '../../components/ui';
 import { useT } from '../../lib/i18n';
-import { useCorpusMap, useThreads } from '../../lib/queries';
+import { useAllThreads, useCorpusMap, useWorkspaces } from '../../lib/queries';
 import { BuildProgress, useIncoming } from '../upload/BuildProgress';
 import { FolderDrop } from '../upload/FolderDrop';
 import { ThreadList } from '../chat/ThreadList';
@@ -20,7 +20,8 @@ export function Home() {
   const ask = useAsk();
   const map = useCorpusMap();
   const incoming = useIncoming();
-  const threads = useThreads();
+  const threads = useAllThreads();  // every workspace's: listed by workspace below
+  const workspaces = useWorkspaces();
   const total = map.data?.total ?? 0;
   const hasSamples = !!map.data?.documents.some((d) => d.label === SAMPLE_FILE);
 
@@ -70,7 +71,7 @@ export function Home() {
     <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 pt-16 pb-10 sm:px-6 sm:pt-24">
       <div className="text-center">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{t('homeTitle')}</h1>
-        <p className="mt-2 text-sm text-muted">{t('homeBody', total)}</p>
+        <p className="mt-2 text-sm text-muted">{workspaces.data?.universe ? t('homeBodyUniverse', workspaces.data.items?.length ?? 0) : t('homeBody', total)}</p>
       </div>
       <SearchBox large autoFocus />
       {incoming && <BuildProgress />}

@@ -16,11 +16,11 @@ export const pageNameAt = (pages: { index: number; name?: string | null }[], ind
 
 /** A document's pages, drawn by the server the first time they are asked for: which file
  * draws them, then its pages, asked again until they are there. */
-export function usePages(documentId: string, enabled = true) {
+export function usePages(documentId: string, enabled = true, workspace?: string | null) {
   const where = useQuery({
-    queryKey: keys.pagesOf(documentId),
+    queryKey: keys.pagesOf(documentId, workspace),
     enabled,  // a mail message has no pages: nothing is asked for
-    queryFn: () => call(api.POST('/v1/documents/{document_id}/file', { params: { path: { document_id: documentId } } })),
+    queryFn: () => call(api.POST('/v1/documents/{document_id}/file', { params: { path: { document_id: documentId }, query: workspace ? { workspace } : {} } })),
     retry: false,
   });
   const doc = where.data?.file_id;

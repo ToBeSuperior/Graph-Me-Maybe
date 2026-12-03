@@ -4,7 +4,7 @@
 // aspect inside the frame, and the marks are placed in the page's own pixels over it, so they
 // move and scale with it. A new set of marks brings the passage they mark into view.
 import { AlertTriangle, Maximize, Minus, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../lib/format';
 import { useT } from '../lib/i18n';
 import { reason } from '../lib/reasons';
@@ -21,6 +21,45 @@ export interface Mark {
   box: [number, number, number, number];
   /** The one being read, or others of the same kind. */
   strong?: boolean;
+}
+
+/** Screen pixels a mark reaches past its unit (lines a few pixels apart become one region), and
+ * how wide the line around the marks being read is. */
+const MARK_PAD = 2.5;
+const MARK_LINE = 1.25;
+
+/** The marks over a page, as a highlighter would leave them: each kind painted once over the
+ * union of its boxes -- overlapping marks are no darker and draw no edge across each other's
+ * words -- and the ones being read ringed once, outside the union, clear of the text. */
+function Marks({ marks, width, height, fit }: { marks: Mark[]; width: number; height: number; fit: number }) {
+  const id = `marks${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const pad = MARK_PAD / fit;
+  const line = MARK_LINE / fit;
+  const rects = (list: Mark[], grow: number) => list.map((m, i) => {
+    const [l, t, r, b] = m.box;
+    return <rect key={i} x={l - grow} y={t - grow} width={r - l + 2 * grow} height={b - t + 2 * grow} rx={grow + 2 / fit} />;
+  });
+  const strong = marks.filter((m) => m.strong);
+  const weak = marks.filter((m) => !m.strong);
+  const box = { className: 'pointer-events-none absolute inset-0 h-full w-full', viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: 'none', 'aria-hidden': true } as const;
+  return (
+    <>
+      {/* Multiplied like a highlighter: the page is white in either theme. */}
+      <svg {...box} className={cn(box.className, 'mix-blend-multiply')}>
+        <g className="fill-page-mark" opacity={0.3}>{rects(weak, pad)}</g>
+        <g className="fill-page-mark" opacity={0.55}>{rects(strong, pad)}</g>
+      </svg>
+      {strong.length > 0 && (
+        <svg {...box}>
+          <mask id={id} maskUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
+            <rect width={width} height={height} fill="white" />
+            <g fill="black">{rects(strong, pad)}</g>
+          </mask>
+          <g className="fill-accent" opacity={0.75} mask={`url(#${id})`}>{rects(strong, pad + line)}</g>
+        </svg>
+      )}
+    </>
+  );
 }
 
 export function PageViewer({ src, alt, width, height, marks = [], className }: {
@@ -135,17 +174,7 @@ export function PageViewer({ src, alt, width, height, marks = [], className }: {
         {fit > 0 && why === null && (
           <div className="absolute" style={{ left: page.left, top: page.top, width: page.w, height: page.h }}>
             <img src={src} alt={alt} draggable={false} onLoad={() => setLoadedSrc(src)} onError={fail} className="absolute inset-0 h-full w-full bg-white" />
-            {loaded && marks.map((m, i) => {
-              const [l, tp, r, b] = m.box;
-              return (
-                <div key={i} aria-hidden
-                  // Multiplied like a highlighter -- the page is white in either theme -- and drawn
-                  // hugging its unit: side by side cells' marks overlap otherwise and hide the words.
-                  className={cn('pointer-events-none absolute rounded-[3px] mix-blend-multiply',
-                    m.strong ? 'bg-page-mark/45 outline-1 outline-accent' : 'bg-page-mark/25')}
-                  style={{ left: l * fit - 1, top: tp * fit - 1, width: (r - l) * fit + 2, height: (b - tp) * fit + 2 }} />
-              );
-            })}
+            {loaded && marks.length > 0 && <Marks marks={marks} width={width} height={height} fit={fit} />}
           </div>
         )}
       </div>
