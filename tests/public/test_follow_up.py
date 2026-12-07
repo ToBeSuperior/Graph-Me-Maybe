@@ -14,6 +14,7 @@ import neo4j
 import pytest
 
 from graphme.adapters.chat import Endpoint
+from graphme.adapters.storage import graph_rag
 from graphme.adapters.storage.graph_rag import SPLITS, GraphRag, Turn
 
 EARLIER = [Turn("What does WO-1 follow?", "It follows QP-9 [WO-1.docx].")]
@@ -106,7 +107,23 @@ def test_no_history_asks_as_today() -> None:
     assert retriever.searched == ["What is the invented hold time?"]
 
 
-TODAY = "5f013ea4ef4828d2b4910187b1b0068f5688947924c06e80698a0c84b643f53d"
+TODAY = "1236bb2f8c5857d57183a2bdc0cea9d12d294179c884f18ba3f5c892d7dbe1d0"
+
+
+def test_the_answer_is_told_the_day_it_is_asked_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """"이번 주", "last month": the answer counts a period the question names from the day it is
+    asked on, as the split does -- told nothing, the model counted "this week" a week early."""
+    from datetime import date
+
+    monkeypatch.setattr(graph_rag, "today", lambda: date(2026, 12, 7))
+    sent: list[httpx.Request] = []
+    rag, _ = _rag({"queries": ["shipping inspection results"]}, sent)
+
+    rag.ask("이번 주에 수정된 출하 검사 결과는?", documents=1)
+
+    [answering] = [r for r in sent if b"question_split" not in r.content]
+    prompt = json.loads(answering.content)["messages"][1]["content"][0]["text"]
+    assert prompt.startswith("Asked on 2026-12-07 (Monday).")
 
 
 def test_the_answer_reads_the_earlier_turns() -> None:

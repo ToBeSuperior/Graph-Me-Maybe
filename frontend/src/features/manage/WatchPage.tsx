@@ -53,7 +53,10 @@ export function WatchPage() {
   };
   const buildNow = async (target: WatchTarget) => {
     try {
-      client.setQueryData(keys.build, await call(api.POST('/v1/watch/{kind}/{target}/build', { params: { path: { kind: target.kind, target: target.id } } })));
+      const asked = await api.POST('/v1/watch/{kind}/{target}/build', { params: { path: { kind: target.kind, target: target.id } } });
+      // 204: nothing changed since the last build -- nothing to do, no failure.
+      if (asked.response.status === 204) { toast(t('watchUpToDate')); return; }
+      client.setQueryData(keys.build, await call(Promise.resolve(asked)));
     } catch (error) { toast.error(t('watchBuildFailed'), { description: errorText(error) }); }
   };
 

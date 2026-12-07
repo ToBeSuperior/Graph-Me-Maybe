@@ -63,7 +63,11 @@ SPLIT_SYSTEM = (
     "string for an end left open). \"Recent\" or \"latest\" with no length means the last 30 "
     "days; a week starts on Monday. A day the question asks a value on (\"stock as of "
     "2025-07-15\"), or a year that is part of a name (\"the 2023 audit report\"), is not a "
-    "period: then `period` is null. Leave the period's words out of the queries."
+    "period: then `period` is null. Set `files` true when the period is when the documents "
+    "themselves were written, changed, sent or received (\"mail I got last week\", \"files "
+    "changed in November\", \"지난달에 받은 견적서\"), false when it is the time they are about "
+    "(\"third-quarter revenue\", \"last year's sales\", \"3분기 영업이익\"). Leave the period's "
+    "words out of the queries."
 )
 """How a question asking several things -- a problem and how competitors handled it -- is
 cut into one search each: one search for both finds what the nearer part is about."""
@@ -118,6 +122,9 @@ class _Period(BaseModel):
     said: str
     since: str
     until: str
+    files: bool
+    """Whether the days are when the files themselves were made or came, not what they are
+    about: only then is the search kept to the documents dated within them."""
 
 
 class _Split(BaseModel):
@@ -166,7 +173,8 @@ def _prompt(question: str, context: str, history: Sequence[Turn] = ()) -> str:
 
 
 def asked_on(day: date, asked: str) -> str:
-    """What a split is sent, opening with the day it is asked on: a period is counted from it."""
+    """What a split or an answer is sent, opening with the day it is asked on: a period the
+    question names is counted from it."""
     return f"Asked on {day.isoformat()} ({day:%A}).\n\n{asked}"
 
 

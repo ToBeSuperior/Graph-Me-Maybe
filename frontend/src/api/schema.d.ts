@@ -684,8 +684,8 @@ export interface paths {
         /**
          * Watch Build
          * @description A target built now, whatever its mode: what changed in its folder, or a mail
-         *     account's new mail. 409, saying why, when nothing changed, a build runs or its
-         *     workspace is not open.
+         *     account's new mail. 204 when nothing changed -- no failure, nothing to do; 409, saying
+         *     why, when a build runs or its workspace is not open.
          */
         post: operations["watch_build_v1_watch__kind___target__build_post"];
         delete?: never;
@@ -811,11 +811,8 @@ export interface paths {
         };
         /**
          * Library
-         * @description Every document a reader can open, in one list: those in the graph space first --
-         *     each matched, by its file, to the server's own reading of it when there is one -- then
-         *     the files held here that are not in the space (yet, or that failed). `space_ok` is
-         *     false when the graph DB cannot be reached; the rest is still listed. Another
-         *     workspace than the open one (`workspace`): the documents in its space alone.
+         * @description `listed`; `every`: each workspace's, one after another, each item naming its
+         *     workspace -- the universe's library.
          */
         get: operations["library_v1_documents_get"];
         put?: never;
@@ -943,7 +940,8 @@ export interface paths {
         };
         /**
          * Graph Map
-         * @description The documents in the space and how they are tied -- what the map draws.
+         * @description The documents in the space and how they are tied -- what the map draws. `every`:
+         *     every workspace's together, each document naming its workspace -- the universe's map.
          */
         get: operations["graph_map_v1_graph_map_get"];
         put?: never;
@@ -1961,6 +1959,8 @@ export interface components {
             thread?: string | null;
             /** Attached To */
             attached_to?: string | null;
+            /** Workspace */
+            workspace?: string | null;
         };
         /** LinkedDocument */
         LinkedDocument: {
@@ -2090,6 +2090,8 @@ export interface components {
             modified_at?: number | null;
             /** Content Hash */
             content_hash?: string | null;
+            /** Workspace */
+            workspace?: string | null;
         };
         /** MapLink */
         MapLink: {
@@ -2225,11 +2227,8 @@ export interface components {
             since?: string | null;
             /** Until */
             until?: string | null;
-            /**
-             * Read Period
-             * @default false
-             */
-            read_period: boolean;
+            /** Read Period */
+            read_period?: boolean | null;
         };
         /** ReadRequest */
         ReadRequest: {
@@ -2444,6 +2443,8 @@ export interface components {
             answer?: components["schemas"]["Answer"] | null;
             /** Stamp */
             stamp?: string | null;
+            /** Documents */
+            documents?: number | null;
             /** Asked At */
             asked_at: number;
             /** Error */
@@ -2510,11 +2511,8 @@ export interface components {
             since?: string | null;
             /** Until */
             until?: string | null;
-            /**
-             * Read Period
-             * @default false
-             */
-            read_period: boolean;
+            /** Read Period */
+            read_period?: boolean | null;
         };
         /** Ungrouped */
         Ungrouped: {
@@ -3788,6 +3786,13 @@ export interface operations {
                     "application/json": components["schemas"]["BuildState"];
                 };
             };
+            /** @description Nothing changed to build */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -3980,6 +3985,7 @@ export interface operations {
         parameters: {
             query?: {
                 workspace?: string | null;
+                every?: boolean;
             };
             header?: never;
             path?: never;
@@ -4174,6 +4180,7 @@ export interface operations {
         parameters: {
             query?: {
                 workspace?: string | null;
+                every?: boolean;
             };
             header?: never;
             path?: never;

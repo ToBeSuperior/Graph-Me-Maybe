@@ -25,27 +25,29 @@ import { OpenOriginal } from './OpenOriginal';
 
 export function DocumentPage({ id }: { id: string }) {
   const [params] = useSearchParams();
-  return params.get('demo') ? <DemoDocument doc={id} /> : <SpaceDocument id={id} />;
+  return params.get('demo') ? <DemoDocument doc={id} /> : <SpaceDocument id={id} workspace={params.get('workspace')} />;
 }
 
-function SpaceDocument({ id }: { id: string }) {
+/** `workspace`: one not open, read from beside -- shown, not changed: opened or deleted only
+ * from its own workspace. */
+function SpaceDocument({ id, workspace }: { id: string; workspace: string | null }) {
   const navigate = useNavigate();
-  const outline = useDocumentGraph(id);
+  const outline = useDocumentGraph(id, workspace);
   const name = outline.data?.nodes.find((n) => kindOf(n) === 'Document')?.properties.label as string | undefined;
   if ((outline.error as { status?: number } | null)?.status === 404 || (outline.data && !outline.data.nodes.length)) return <NotFound />;
-  const actions = name && <>
+  const actions = name && !workspace && <>
     <OpenOriginal id={id} />
     <DeleteDocument id={id} name={name} onDeleted={() => navigate('/manage')} />
   </>;
   // A message has no pages to draw: it is shown as its headers, body and attachments.
   if (outline.data && isMessage(outline.data)) return <MailMessage id={id} name={name ?? id} graph={outline.data} actions={actions} />;
-  return <PagedDocument id={id} name={name} graph={outline.data} graphError={outline.error as Error | null} actions={actions} />;
+  return <PagedDocument id={id} workspace={workspace} name={name} graph={outline.data} graphError={outline.error as Error | null} actions={actions} />;
 }
 
-function PagedDocument({ id, name, graph, graphError, actions }: {
-  id: string; name?: string; graph?: DocumentGraph; graphError: Error | null; actions: React.ReactNode;
+function PagedDocument({ id, workspace, name, graph, graphError, actions }: {
+  id: string; workspace: string | null; name?: string; graph?: DocumentGraph; graphError: Error | null; actions: React.ReactNode;
 }) {
-  const pages = usePages(id);
+  const pages = usePages(id, true, workspace);
   return (
     <DocumentView name={name ?? id} graph={graph} graphError={graphError}
       demoDoc={pages.doc} sheets={pages.sheets} pagesOfNodes={pages.pagesOfNodes} crops={pages.crops}

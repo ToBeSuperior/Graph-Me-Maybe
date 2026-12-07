@@ -16,7 +16,6 @@ import threading
 import time
 import traceback
 from collections.abc import AsyncIterator, Callable, Iterator
-from concurrent import futures
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -62,11 +61,13 @@ from graphme.adapters.sources.box import Picked as BoxPicked
 from graphme.adapters.storage.assets import LocalAssetStore
 from graphme.adapters.storage.graph_rag import (
     MAX_DOCUMENTS,
+    WANTED,
     GraphAnswer,
     GraphNotEmbedded,
     GraphRag,
     GraphSource,
     Turn,
+    Unwanted,
     ask_across,
     find_across,
     one_search,
@@ -101,7 +102,7 @@ from graphme.server.jobs import (
 from graphme.server.settings import changed, described, from_here, home_of, preflight_behind
 from graphme.server.state import SPACE_WAIT, Demo
 from graphme.server.threads import ThreadStore, question_of
-from graphme.server.watch import MAIL_BEFORE
+from graphme.server.watch import MAIL_BEFORE, UNCHANGED
 from graphme.server.workspaces import UNIVERSE
 
 WEB = Path(__file__).resolve().parents[3] / "frontend" / "dist"
@@ -232,6 +233,8 @@ def streamed(work: Callable[[Said], object]) -> StreamingResponse:
             put(f"event: {name}\ndata: {data.model_dump_json()}\n\n")
 
         def run() -> None:
+            # Gone before the answer is asked for, it is not asked (`GraphRag.written`).
+            WANTED.set(lambda: not gone.is_set())
             try:
                 work(said)
             except Stopped:
@@ -734,13 +737,20 @@ def create_app(
             return demo.watcher.targets()
 
     @v1.post("/watch/{kind}/{target}/build", status_code=202, response_model=api.BuildState,
-             dependencies=[HERE])
-    def watch_build(kind: api.WatchKind, target: str, response: Response) -> dict[str, Any]:
+             dependencies=[HERE], responses={204: {"description": "Nothing changed to build"}})
+    def watch_build(kind: api.WatchKind, target: str,
+                    response: Response) -> dict[str, Any] | Response:
         """A target built now, whatever its mode: what changed in its folder, or a mail
-        account's new mail. 409, saying why, when nothing changed, a build runs or its
-        workspace is not open."""
+        account's new mail. 204 when nothing changed -- no failure, nothing to do; 409, saying
+        why, when a build runs or its workspace is not open."""
         with refused():
-            return started(demo.watcher.build_now(kind, target), response)
+            try:
+                build = demo.watcher.build_now(kind, target)
+            except Busy as why:
+                if str(why) != UNCHANGED:
+                    raise
+                return Response(status_code=204)
+            return started(build, response)
 
     # A cloud drive's desktop client --------------------------------------------------------
 
@@ -833,7 +843,26 @@ def create_app(
         return docs
 
     @v1.get("/documents", response_model=api.Library)
-    def library(workspace: str | None = None) -> dict[str, Any]:
+    def library(workspace: str | None = None, every: bool = False) -> dict[str, Any]:
+        """`listed`; `every`: each workspace's, one after another, each item naming its
+        workspace -- the universe's library."""
+        if not every or demo.workspaces is None:
+            return listed(workspace)
+        items: list[dict[str, Any]] = []
+        space_ok = True
+        for ws in each_workspace():
+            got = listed(ws)
+            items += [{**item, "workspace": ws} for item in got["items"]]
+            space_ok = space_ok and got["space_ok"]
+        return {"items": items, "space_ok": space_ok}
+
+    def each_workspace() -> list[str]:
+        """Every workspace listed, the open one first."""
+        assert demo.workspaces is not None
+        said = demo.workspaces.listed()
+        return [said["active"], *(i["id"] for i in said["items"] if i["id"] != said["active"])]
+
+    def listed(workspace: str | None) -> dict[str, Any]:
         """Every document a reader can open, in one list: those in the graph space first --
         each matched, by its file, to the server's own reading of it when there is one -- then
         the files held here that are not in the space (yet, or that failed). `space_ok` is
@@ -980,11 +1009,23 @@ def create_app(
         return {key: value for key, value in records.items() if key not in ("chunks", "covers")}
 
     @v1.get("/graph/map", response_model=api.CorpusMap)
-    def graph_map(workspace: str | None = None) -> dict[str, Any]:
-        """The documents in the space and how they are tied -- what the map draws."""
-        space = space_of(workspace)
-        documents, links = space.document_map()
-        similar = space.similar_links()
+    def graph_map(workspace: str | None = None, every: bool = False) -> dict[str, Any]:
+        """The documents in the space and how they are tied -- what the map draws. `every`:
+        every workspace's together, each document naming its workspace -- the universe's map."""
+        documents: list[dict[str, Any]] = []
+        links: list[dict[str, Any]] = []
+        similar: list[dict[str, Any]] = []
+        spaces = each_workspace() if every and demo.workspaces is not None else [workspace]
+        seen: set[str] = set()
+        for ws in spaces:
+            space = space_of(ws)
+            got, tied = space.document_map()
+            # ponytail: ids are content-derived, so a file in two workspaces is drawn once,
+            # under the first; told apart by workspace if anyone needs both.
+            documents += [{**d, "workspace": ws} for d in got if d["id"] not in seen]
+            seen.update(d["id"] for d in got)
+            links += tied
+            similar += space.similar_links()
         # A map of thousands is drawn by nobody: the best-linked documents, and their lines.
         ties: dict[str, int] = {}
         for link in links:
@@ -993,8 +1034,15 @@ def create_app(
         for link in similar:
             for end in (link["from"], link["to"]):
                 ties[end] = ties.get(end, 0) + 1
-        kept = sorted(documents, key=lambda d: (-ties.get(d["id"], 0), d["label"] or ""))
-        kept = kept[:MAP_LIMIT]
+        ranked = sorted(documents, key=lambda d: (-ties.get(d["id"], 0), d["label"] or ""))
+        # Every workspace's map takes each one's best in turn: a mailbox, tied by every reply,
+        # would otherwise fill the whole map. One workspace's is its ranking as it is.
+        nth: dict[str | None, int] = {}
+        turns = []
+        for d in ranked:
+            nth[d.get("workspace")] = nth.get(d.get("workspace"), 0) + 1
+            turns.append((nth[d.get("workspace")], d))
+        kept = [d for _, d in sorted(turns, key=lambda turn: turn[0])][:MAP_LIMIT]
         on = {d["id"] for d in kept}
         # The file paths are this machine's; only the library matches on them.
         shown = [{k: v for k, v in d.items() if k != "source_path"}
@@ -1303,8 +1351,10 @@ def create_app(
         asked_in: list[str | None] = [*dict.fromkeys(request.workspaces or [])] or [
             request.workspace]
         # Read by the split the search makes anyway (`GraphRag.question_period`): no call more.
-        read = (None if chosen or not request.read_period
+        read = (None if chosen or request.read_period is False
                 else rag_of(asked_in[0])[0].question_period(request.question, turns(request)))
+        if read is not None and not (request.read_period or read[3]):
+            read = None  # the days are what the documents are about, not when they were saved
         if not chosen and read is None:
             return only, None
         since, until = (read[0], read[1]) if read else (request.since, request.until)
@@ -1444,10 +1494,11 @@ def create_app(
             return found
 
         def shown(answer: GraphAnswer) -> None:
-            got["answer"] = {"answer": answer.text, "sources": named(request, answer.sources)}
+            written = {"answer": answer.text, "sources": named(request, answer.sources)}
             found = finding.result()  # `searched` said first; its failure stops the answer
-            said("answered", api.Answer(**got["answer"], queries=found["queries"],
+            said("answered", api.Answer(**written, queries=found["queries"],
                                         text_only=found["text_only"]))
+            got["answer"] = written  # kept once its reader has seen it, never before
 
         with one_search():  # each stage in a context of its own, the turn's search shared
             finding = pool.submit(contextvars.copy_context().run, searched)
@@ -1456,8 +1507,9 @@ def create_app(
             found = finding.result()
             got["answer"] = answer = answering.result()
         except Stopped:
-            futures.wait([answering])  # an answer being written is kept, unchecked
-            raise
+            raise  # an answer still being written is not waited for, nor kept
+        except Unwanted:
+            raise Stopped from None  # the reader left before the answer was asked for
         finally:
             pool.shutdown(wait=False)  # a failed search leaves the answer to stop on its own
         said("checked", api.Checked(claims=answer["claims"], checked=answer["checked"]))
@@ -1537,7 +1589,7 @@ def create_app(
         def turn(said: Said) -> api.ThreadTurn:
             made = api.ThreadTurn(question=request.question.strip(), scope=kept.scope,
                                   exclude=body.exclude or None, stamp=body.stamp,
-                                  asked_at=time.time())
+                                  documents=body.documents, asked_at=time.time())
             got: dict[str, Any] = {}
             try:
                 with one_search():  # the scope's lookup and the turn's search are one turn's

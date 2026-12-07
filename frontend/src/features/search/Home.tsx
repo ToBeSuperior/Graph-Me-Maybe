@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import { Button, Empty, Skeleton } from '../../components/ui';
 import { useT } from '../../lib/i18n';
-import { useAllThreads, useCorpusMap, useWorkspaces } from '../../lib/queries';
+import { useAllThreads, useShownMap, useWorkspaces } from '../../lib/queries';
 import { BuildProgress, useIncoming } from '../upload/BuildProgress';
 import { FolderDrop } from '../upload/FolderDrop';
 import { ThreadList } from '../chat/ThreadList';
@@ -18,7 +18,7 @@ const SAMPLE_FILE = 'QP-210_Leak Test Procedure.docx';
 export function Home() {
   const t = useT();
   const ask = useAsk();
-  const map = useCorpusMap();
+  const map = useShownMap();  // every workspace's in the universe
   const incoming = useIncoming();
   const threads = useAllThreads();  // every workspace's: listed by workspace below
   const workspaces = useWorkspaces();

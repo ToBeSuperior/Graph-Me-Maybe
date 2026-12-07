@@ -291,6 +291,11 @@ export async function fakeApi(page: Page,
     if (path === '/v1/graph/map' && url.searchParams.get('workspace') === 'w2') {
       return json(route, { documents: [{ id: 'audit', label: '가상 감사 보고서.docx', title: null, mentions: 0, modified_at: 1767225600 }], total: 1, links: [], similar: [] });
     }
+    // The universe's map: the open workspace's and the other's, each naming its workspace.
+    if (path === '/v1/graph/map' && url.searchParams.get('every') === 'true') {
+      return json(route, { documents: [...docs.map((d) => ({ ...d, workspace: fake.workspaces.active })), { id: 'audit', label: '가상 감사 보고서.docx', title: null, mentions: 0, modified_at: 1767225600, workspace: 'w2' }],
+        total: docs.length + 1, links: [{ from: 'proc', to: 'spec', count: 1, matched_by: ['number'] }], similar: [] });
+    }
     if (path === '/v1/graph/map') {
       return json(route, empty || fake.reset ? { documents: [], total: 0, links: [], similar: [] }
         : { documents: mailDoc ? [...docs, { id: 'msg', label: 'invoice.eml', title: null, mentions: 1, modified_at: 1767225600 }] : docs, total: docs.length,
@@ -307,6 +312,10 @@ export async function fakeApi(page: Page,
     if (cancel && method === 'POST') {
       fake.cancelled.push(cancel[1]);
       return json(route, { ...jobs.find((j) => j.id === cancel[1]), state: 'cancelled' });
+    }
+    if (path === '/v1/documents' && url.searchParams.get('every') === 'true') {
+      return json(route, { space_ok: true, items: [...docs.map((d) => ({ name: d.label, format: d.label.split('.').pop(), in_space: true, document_id: d.id, file_id: null, state: 'idle', modified: d.modified_at, versions: [], workspace: fake.workspaces.active })),
+        { name: '가상 감사 보고서.docx', format: 'docx', in_space: true, document_id: 'audit', file_id: null, state: 'idle', modified: 1767225600, versions: [], workspace: 'w2' }] });
     }
     if (path === '/v1/documents') {
       const listed = versions && fake.ungrouped.length ? [...docs, { id: revised.document_id, label: revised.file, modified_at: revised.modified }] : docs;
@@ -352,7 +361,7 @@ export async function fakeApi(page: Page,
       const checked = { checked: true, claims: [
         { text: '시험 압력은 **1.0 MPa**이다.', supported: true, correction: null, files: [docs[0].label] },
         { text: '유지 시간은 5분이다.', supported: false, correction: '유지 시간은 10분이다.', files: [docs[1].label] }] };
-      const saved = { question, scope: kept.scope, exclude: exclude ?? null, found, answer: { ...answer, ...checked }, stamp: stamp ?? null, asked_at: 2, error: null };
+      const saved = { question, scope: kept.scope, exclude: exclude ?? null, documents: documents ?? null, found, answer: { ...answer, ...checked }, stamp: stamp ?? null, asked_at: 2, error: null };
       const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
       const body = found.sources.length
         ? event('searched', found) + event('answered', answer) + event('checked', checked) + event('saved', saved)

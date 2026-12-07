@@ -82,6 +82,8 @@ class GraphSource:
     """Set when this is a linked document's passage ranked among the found ones (`promoted`)."""
     versions: list[VersionOf] = field(default_factory=list)
     """The other documents of its family, folded under it (`_once`)."""
+    closeness: float | None = None
+    """How near the question the passage is (`_closeness_in`); none from a search by words."""
 
 
 def relevant_links(linked: Sequence[dict[str, Any]], floor: float) -> list[dict[str, Any]]:

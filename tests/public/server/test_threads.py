@@ -89,8 +89,9 @@ def test_a_thread_is_made_listed_read_renamed_and_deleted(tmp_path: Path) -> Non
     store = ThreadStore(tmp_path / "threads")
     made = store.create(["d"], "default")
     assert store.get(made.id).scope == ["d"]
-    assert [t.id for t in store.list()] == [made.id]
+    assert store.list() == []  # nothing asked yet: no "Untitled conversation" in the list
     store.append(made.id, api.ThreadTurn(question="Hold time?", asked_at=1.0))
+    assert [t.id for t in store.list()] == [made.id]
     assert store.get(made.id).title == "Hold time?"  # the first question names it
     assert store.patch(made.id, title="Ovens").title == "Ovens"
     assert store.patch(made.id, scope=None, scope_given=True).scope is None
@@ -106,6 +107,7 @@ def test_a_thread_is_made_listed_read_renamed_and_deleted(tmp_path: Path) -> Non
 def test_a_corrupt_thread_is_skipped(tmp_path: Path) -> None:
     store = ThreadStore(tmp_path)
     kept = store.create(None, "default")
+    store.append(kept.id, api.ThreadTurn(question="Hold time?", asked_at=1.0))
     (tmp_path / "0123456789abcdef.json").write_text("{not json")
     (tmp_path / "fedcba9876543210.json").write_text(json.dumps({"id": "fedcba9876543210"}))
     # a whole thread under another name is not that thread
@@ -118,7 +120,7 @@ def test_a_turn_streams_its_stages_in_order(demo: Demo, client: TestClient,
                                              rag: StagedRag) -> None:
     thread = client.post("/v1/threads", json={"scope": ["d"]}).json()
     turned = client.post(f"/v1/threads/{thread['id']}/turns",
-                         json={"question": "Hold time?", "stamp": "s1"},
+                         json={"question": "Hold time?", "stamp": "s1", "documents": 15},
                          headers={"Accept": "text/event-stream"})
     assert turned.status_code == 200
     assert turned.headers["content-type"].startswith("text/event-stream")
@@ -135,6 +137,7 @@ def test_a_turn_streams_its_stages_in_order(demo: Demo, client: TestClient,
     assert kept["title"] == "Hold time?"
     assert kept["turns"] == [events[3][1]]
     assert kept["turns"][0]["answer"]["checked"] is True and kept["turns"][0]["stamp"] == "s1"
+    assert kept["turns"][0]["documents"] == 15  # the count it was asked with, asked with again
     assert [t["id"] for t in client.get("/v1/threads").json()] == [thread["id"]]
 
 
@@ -254,20 +257,21 @@ def _stopped_at(stage: str) -> Callable[[Callable[[Any], object]], Response]:
 
 
 @pytest.mark.parametrize("stage", ["checked", "answered"])
-def test_a_turn_whose_client_left_keeps_what_was_paid_for(
+def test_a_stopped_turn_keeps_what_its_reader_saw_and_nothing_after(
         stage: str, client: TestClient, rag: StagedRag, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop means stop: an answer the reader never saw is not kept to turn up the next time
+    the conversation is opened; the turn is kept as stopped, to be written again on request."""
     monkeypatch.setattr(server_app, "streamed", _stopped_at(stage))
     thread = client.post("/v1/threads", json={}).json()
     client.post(f"/v1/threads/{thread['id']}/turns", json={"question": "Hold time?"})
 
     [kept] = client.get(f"/v1/threads/{thread['id']}").json()["turns"]
-    assert kept["found"]["sources"][0]["file"] == "memo.docx"
-    assert kept["answer"]["answer"] == "4 h [memo.docx]"
-    assert kept["answer"]["queries"] == ["Hold time?"] and kept["error"] is None
-    if stage == "answered":  # gone before the check: it is not run, and the answer unchecked
-        assert "check" not in rag.stages and kept["answer"]["checked"] is False
-    else:  # the check ran before the client left: kept with the answer
-        assert kept["answer"]["checked"] is True
+    assert kept["found"]["sources"][0]["file"] == "memo.docx" and kept["error"] is None
+    if stage == "answered":  # stopped before the answer was shown: not kept, not checked
+        assert kept["answer"] is None and "check" not in rag.stages
+    else:  # the answer was shown before the reader left: kept with it
+        assert kept["answer"]["answer"] == "4 h [memo.docx]"
+        assert kept["answer"]["queries"] == ["Hold time?"]
 
 
 def test_a_thread_deleted_mid_turn_says_so(demo: Demo, client: TestClient,

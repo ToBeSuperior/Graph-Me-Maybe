@@ -177,3 +177,18 @@ def test_a_build_embeds_with_a_model_run_here_which_has_no_key(
 
     assert until(lambda: build.state == "done"), build
     assert embedded == [True] and build.embedded == 7
+
+
+@pytest.mark.parametrize(("held", "embeds"), [({}, False), ({"memo": "memo.docx"}, True)])
+def test_a_workspace_opened_is_embedded_only_when_it_holds_a_document(
+    served: Any, held: dict[str, str], embeds: bool
+) -> None:
+    """Opening a workspace embeds what it holds with the chosen model; a new, empty one holds
+    nothing, and no job is started to show it "Building" with nothing to build."""
+    _, demo, models, embedded = served
+    models.files.add(_file("general"))
+    demo.graph.documents = lambda: held
+
+    demo.search_models.embed_behind()
+
+    assert embedded == (["general"] if embeds else [])

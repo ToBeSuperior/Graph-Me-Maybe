@@ -1,6 +1,6 @@
 // A turn asked in a conversation: `POST /v1/threads/{id}/turns` as server-sent events, each stage
 // shown as it comes (found, answered, checked) and the thread's saved turn put in its query once
-// the server keeps it. A turn stopped is saved by the server with what it had.
+// the server keeps it. A turn stopped is saved by the server with what its reader saw.
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Answer, Schemas } from '../../api/client';
@@ -121,7 +121,7 @@ export function useTurnStream(threadId: string) {
       (update) => { if (shown.current && running.current === control) setLive(update); });
   }, [client, threadId]);
 
-  /** Stopped where it is: the server keeps what was paid for. */
+  /** Stopped where it is: the server keeps what was shown, and asks the model nothing more. */
   const stop = useCallback(() => running.current?.abort(), []);
   return { live, ask, stop };
 }

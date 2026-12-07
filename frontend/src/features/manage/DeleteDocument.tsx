@@ -24,9 +24,12 @@ export function DeleteDocument({ id, name, onDeleted, compact = false }: {
     try {
       await call(api.DELETE('/v1/documents/{document_id}', { params: { path: { document_id: id } } }));
       toast.success(t('deleted', shownName(name)));
-      graphChanged(client);
       setOpen(false);
+      // Off its page first, and what was drawn from it dropped: the graph changed, and a page
+      // still open would ask again for a document that is gone (404).
       onDeleted?.();
+      for (const key of [['document', id], ['pagesOf', id], ['demoGraph', id], ['sheets', id], ['boxes', id]]) client.removeQueries({ queryKey: key });
+      graphChanged(client);
     } catch (error) {
       toast.error(t('deleteFailed'), { description: (error as Error).message });
     } finally {

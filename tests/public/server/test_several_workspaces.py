@@ -203,10 +203,19 @@ def test_an_answer_over_two_workspaces_streams_its_stages(demo_: Demo) -> None:
     assert names == ["searched", "answered", "checked"], streamed.text
 
 
+def _asked(demo: Demo, thread_id: str) -> None:
+    """A question kept in the conversation: one never asked is not listed."""
+    from graphme.server import models
+
+    demo.thread_store(thread_id).append(
+        thread_id, models.ThreadTurn(question="invented", asked_at=1.0))
+
+
 def test_a_universe_conversation_asks_every_workspace_and_is_listed_in_each(demo_: Demo) -> None:
     other = _made(demo_, "Invented project")
     client = TestClient(create_app(demo_), base_url=BASE)
     mine = client.post("/v1/threads", json={"scope": None}).json()
+    _asked(demo_, mine["id"])
 
     made = client.post("/v1/threads", json={"scope": None, "workspace": "universe"})
 
@@ -278,8 +287,59 @@ def test_every_workspaces_conversations_are_listed_each_naming_its_workspace(dem
     here = client.post("/v1/threads", json={"scope": None, "workspace": FIRST}).json()
     there = client.post("/v1/threads", json={"scope": None, "workspace": other}).json()
     everywhere = client.post("/v1/threads", json={"scope": None, "workspace": "universe"}).json()
+    for made in (here, there, everywhere):
+        _asked(demo_, made["id"])
 
     listed = client.get("/v1/threads", params={"every": True}).json()
 
     assert {(t["id"], t["workspace"]) for t in listed} == {
         (here["id"], FIRST), (there["id"], other), (everywhere["id"], "universe")}
+
+
+def _filled(demo: Demo) -> str:
+    """Two workspaces with a document each, and a line between the open one's two."""
+    other = _made(demo, "Field notes")
+    demo.reader(None).graph_space().documents = [  # type: ignore[attr-defined]
+        {"id": "memo", "label": "memo.docx", "title": None, "mentions": 1},
+        {"id": "spec", "label": "spec.docx", "title": None, "mentions": 0}]
+    demo.reader(None).graph_space().links = [  # type: ignore[attr-defined]
+        {"from": "memo", "to": "spec", "count": 2, "matched_by": ["number"]}]
+    demo.reader(other).graph_space().documents = [  # type: ignore[attr-defined]
+        {"id": "visit", "label": "visit.eml", "title": None, "mentions": 0}]
+    return other
+
+
+def test_every_workspaces_documents_are_mapped_each_naming_its_workspace(demo_: Demo) -> None:
+    other = _filled(demo_)
+    with TestClient(create_app(demo_), base_url=BASE) as client:
+        drawn = client.get("/v1/graph/map", params={"every": True}).json()
+        alone = client.get("/v1/graph/map").json()
+    assert {(d["id"], d["workspace"]) for d in drawn["documents"]} == {
+        ("memo", FIRST), ("spec", FIRST), ("visit", other)}
+    assert drawn["total"] == 3 and [x["from"] for x in drawn["links"]] == ["memo"]
+    assert {d["id"] for d in alone["documents"]} == {"memo", "spec"}  # the open one's, as before
+
+
+def test_every_workspaces_documents_are_listed_each_naming_its_workspace(demo_: Demo) -> None:
+    other = _filled(demo_)
+    with TestClient(create_app(demo_), base_url=BASE) as client:
+        listed = client.get("/v1/documents", params={"every": True}).json()["items"]
+    assert {(i["document_id"], i["workspace"]) for i in listed if i["in_space"]} == {
+        ("memo", FIRST), ("spec", FIRST), ("visit", other)}
+
+
+def test_every_workspaces_map_shares_its_room_so_a_busy_one_never_fills_it(
+        demo_: Demo, monkeypatch: pytest.MonkeyPatch) -> None:
+    from graphme.server import app as app_module
+    monkeypatch.setattr(app_module, "MAP_LIMIT", 4)
+    other = _made(demo_, "Invented mailbox")
+    demo_.reader(None).graph_space().documents = [  # type: ignore[attr-defined]
+        {"id": f"doc{n}", "label": f"doc{n}.docx", "title": None, "mentions": 0} for n in range(3)]
+    mail = [{"id": f"m{n}", "label": f"m{n}.eml", "title": None, "mentions": 0} for n in range(6)]
+    demo_.reader(other).graph_space().documents = mail  # type: ignore[attr-defined]
+    demo_.reader(other).graph_space().links = [  # type: ignore[attr-defined]
+        {"from": f"m{n}", "to": f"m{n + 1}", "count": 1, "matched_by": ["reply"]} for n in range(5)]
+    with TestClient(create_app(demo_), base_url=BASE) as client:
+        drawn = client.get("/v1/graph/map", params={"every": True}).json()
+    shown = [d["workspace"] for d in drawn["documents"]]
+    assert drawn["total"] == 9 and shown.count(FIRST) == 2 and shown.count(other) == 2

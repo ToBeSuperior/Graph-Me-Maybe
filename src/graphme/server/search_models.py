@@ -131,10 +131,16 @@ class SearchModels:
 
     def embed_behind(self) -> None:
         """The space embedded with the chosen model, if it is installed: another graph opened
-        may hold passages embedded with another, or none."""
+        may hold passages embedded with another, or none. A graph holding no document has
+        nothing to embed: no job is started for it."""
         row = LOCAL_EMBEDDERS.get(self.demo.settings.embedding_provider)
         if row is None or row.model_file is None or self.models.installed(row.model_file):
-            self._embed()
+            try:
+                empty = not self.demo.graph.documents()
+            except Exception:  # noqa: BLE001 -- not open yet: the embedding says why, if it fails
+                empty = False
+            if not empty:
+                self._embed()
 
     def _embed(self) -> None:
         try:

@@ -6,7 +6,7 @@ import { api, call, isBuilding } from '../api/client';
 import { sayBuildEnded } from '../lib/buildEnded';
 import { cn } from '../lib/format';
 import { useLang, useT, type Lang } from '../lib/i18n';
-import { useBuild, useBuildFollower, useCorpusMap, useSettings, useWorkspaceFollower } from '../lib/queries';
+import { useBuild, useBuildFollower, useSettings, useShownMap, useWorkspaceFollower } from '../lib/queries';
 import { useTheme, type Theme } from '../lib/theme';
 import { useUpload } from '../features/upload/upload';
 import { WindowControls, useWindowChrome } from './WindowControls';
@@ -32,7 +32,7 @@ function MiniWindowButton() {
 function StatusPill() {
   const t = useT();
   const navigate = useNavigate();
-  const { data: map, isError, isPending } = useCorpusMap();
+  const { data: map, isError, isPending } = useShownMap();  // every workspace's in the universe
   const { data: build } = useBuild();
   const { uploading } = useUpload();
   const links = map ? map.links.length + map.similar.length : 0;

@@ -35,8 +35,11 @@ class Dated(FakeRag):
         return {d for d, at in DATED.items() if start <= at < end}
 
     def question_period(self, question: str, history: Any = ()) -> Any:
-        # As the split reads it: only "지난달" is a period here.
-        return (date(2026, 11, 1), date(2026, 11, 30), "지난달") if "지난달" in question else None
+        # As the split reads it: only "지난달" is a period here, and it dates the files
+        # themselves when they were "받은" (received), not when it is what they are about.
+        if "지난달" not in question:
+            return None
+        return date(2026, 11, 1), date(2026, 11, 30), "지난달", "받은" in question
 
 
 def _rag(demo: Demo) -> Dated:
@@ -65,6 +68,29 @@ def test_a_period_named_in_the_question_keeps_to_no_days_by_default(
     rag = _rag(demo)
 
     found = client.post("/v1/search", json={"question": "지난달 견적서"}).json()
+
+    assert rag.seen == [None] and found["period"] is None
+
+
+def test_a_period_dating_the_files_themselves_keeps_to_them_by_default(
+    demo: Demo, client: TestClient
+) -> None:
+    # "지난달 받은 견적서": the quotes received then, not every quote about last month.
+    rag = _rag(demo)
+
+    found = client.post("/v1/search", json={"question": "지난달 받은 견적서"}).json()
+
+    assert rag.seen == [frozenset({"nov"})]
+    assert found["period"]["said"] == "지난달" and found["period"]["kept"] is True
+
+
+def test_every_date_asked_for_is_searched_even_for_files_dated_by_the_question(
+    demo: Demo, client: TestClient
+) -> None:
+    rag = _rag(demo)
+
+    found = client.post("/v1/search", json={"question": "지난달 받은 견적서",
+                                            "read_period": False}).json()
 
     assert rag.seen == [None] and found["period"] is None
 

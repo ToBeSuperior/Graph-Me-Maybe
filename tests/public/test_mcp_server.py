@@ -148,7 +148,7 @@ def test_every_workspace_is_listed_with_whether_mcp_may_read_it(v1: FakeV1) -> N
 
 
 def test_a_search_is_the_app_s_search_its_passages_cut(v1: FakeV1) -> None:
-    refused, text, _ = call(v1, "search", question="invented", top_k=3, workspace="Side notes")
+    refused, text, _ = call(v1, "search", query="invented", top_k=3, workspace="Side notes")
 
     found = said(text)
     assert not refused
@@ -164,7 +164,7 @@ def test_a_search_is_the_app_s_search_its_passages_cut(v1: FakeV1) -> None:
 def test_a_search_over_several_workspaces_names_each_by_id_and_refuses_one_not_on(
     v1: FakeV1
 ) -> None:
-    refused, text, _ = call(v1, "search", question="invented", top_k=2,
+    refused, text, _ = call(v1, "search", query="invented", top_k=2,
                             workspaces=["Invented main", "Side notes"])
     closed, said_closed, _ = call(v1, "ask", question="invented",
                                   workspaces=["main", "Closed notes"])
@@ -179,7 +179,7 @@ def test_a_search_over_several_workspaces_names_each_by_id_and_refuses_one_not_o
 def test_with_mcp_off_every_tool_is_refused(v1: FakeV1) -> None:
     v1.mcp_enabled = False
 
-    for tool, args in [("list_workspaces", {}), ("search", {"question": "invented"})]:
+    for tool, args in [("list_workspaces", {}), ("search", {"query": "invented"})]:
         refused, text, _ = call(v1, tool, **args)
         assert refused and "MCP is turned off in Graph-Me-Maybe" in text
     assert not any("/v1/search" in url for _, url, _ in v1.sent)
@@ -193,13 +193,13 @@ def test_a_workspace_not_switched_on_is_refused_by_name(v1: FakeV1) -> None:
 
 
 def test_a_name_two_workspaces_share_asks_for_the_id(v1: FakeV1) -> None:
-    refused, text, _ = call(v1, "search", question="invented", workspace="Twin")
+    refused, text, _ = call(v1, "search", query="invented", workspace="Twin")
 
     assert refused and "w-a" in text and "w-b" in text
 
 
 def test_a_name_no_workspace_has_lists_the_names(v1: FakeV1) -> None:
-    refused, text, _ = call(v1, "search", question="invented", workspace="Nowhere")
+    refused, text, _ = call(v1, "search", query="invented", workspace="Nowhere")
 
     assert refused and "Invented main" in text and "Side notes" in text
 
@@ -230,6 +230,70 @@ def test_an_outline_is_indented_text_with_ids_and_a_large_one_is_cut(v1: FakeV1)
                                       "    [n1] TextChunk p.1: Invented line 1"]
     assert len(large["outline"].splitlines()) <= 402 and "+" in large["outline"].splitlines()[-1]
     assert large["nodes_total"] == 1001
+
+
+def test_an_outline_lists_what_a_part_holds_in_reading_order(v1: FakeV1) -> None:
+    """The graph hands relationships back in no set order: the outline reads a part's items as
+    the page does -- by page, then the reading order each format recorded."""
+    graph = v1.graph()
+    for node, page, order in [("n1", 2, 0), ("n2", 1, 5)]:
+        next(n for n in graph["nodes"] if n["id"] == node)["properties"].update(
+            page=page, meta_reading_order=order)
+    v1.graph = lambda: graph  # type: ignore[method-assign]
+
+    _, text, _ = call(v1, "get_outline", document_id="doc-1")
+
+    lines = said(text)["outline"].splitlines()
+    assert [line.split("]")[0].strip(" [") for line in lines] == ["doc-1", "n0", "n2", "n1"]
+
+
+class Spread(FakeV1):
+    """Documents kept in several workspaces: each lists its own, and a document's graph is
+    found only in the workspace that holds it, as the app answers."""
+
+    held = {"main": ["doc-1"], "w-side": ["doc-side", "doc-twice"], "w-a": ["doc-twice"],
+            "w-b": [], "w-closed": ["doc-closed"]}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path, ws = request.url.path, request.url.params.get("workspace", "main")
+        if path == "/v1/documents":
+            self.sent.append((request.method, str(request.url), None))
+            return httpx.Response(200, json={"space_ok": True, "items": [
+                {"name": f"{d}.pdf", "format": "pdf", "in_space": True, "document_id": d,
+                 "file_id": None, "state": "idle"} for d in self.held[ws]]})
+        doc = path.removeprefix("/v1/documents/").removesuffix("/graph")
+        if path.endswith("/graph") and doc != "doc-1":
+            if doc not in self.held[ws]:
+                return httpx.Response(404, json={"detail": f"no document {doc}"})
+            self.sent.append((request.method, str(request.url), None))
+            return httpx.Response(200, json={"nodes": [
+                {"id": doc, "labels": ["DocNode", "Document"], "properties": {"label": doc}}],
+                "relationships": [], "chunks": []})
+        return super().__call__(request)
+
+
+def test_a_document_in_another_workspace_is_read_where_it_is() -> None:
+    """A search across workspaces hands back documents of several: one read without naming
+    its workspace is looked for in the others MCP may read, not answered 404."""
+    v1 = Spread()
+
+    refused, text, _ = call(v1, "get_outline", document_id="doc-side")
+
+    assert not refused and said(text)["outline"].startswith("[doc-side] Document")
+    assert any("/documents/doc-side/graph" in url and "workspace=w-side" in url
+               for _, url, _ in v1.sent)
+
+
+def test_a_document_in_several_workspaces_asks_which() -> None:
+    refused, text, _ = call(Spread(), "get_outline", document_id="doc-twice")
+
+    assert refused and "Side notes" in text and "Twin" in text
+
+
+def test_a_workspace_mcp_may_not_read_is_not_looked_in() -> None:
+    refused, text, _ = call(Spread(), "get_outline", document_id="doc-closed")
+
+    assert refused and "Closed notes" not in text
 
 
 def test_a_node_is_read_with_what_it_holds(v1: FakeV1) -> None:
@@ -381,14 +445,14 @@ class _AttachedV1(FakeV1):
 
 
 def test_an_attachment_is_named_as_its_reader_knows_it() -> None:
-    for tool, args in [("search", {"question": "invented"}), ("list_documents", {}),
+    for tool, args in [("search", {"query": "invented"}), ("list_documents", {}),
                        ("linked_documents", {"document_id": "doc-1"})]:
         refused, text, _ = call(_AttachedV1(), tool, **args)
         assert not refused and ".emb" not in text and (".docx" in text or ".pdf" in text), tool
 
 
 def test_a_search_kept_to_a_period_passes_its_days(v1: FakeV1) -> None:
-    refused, text, _ = call(v1, "search", question="invented", top_k=3, workspace="Side notes",
+    refused, text, _ = call(v1, "search", query="invented", top_k=3, workspace="Side notes",
                             since="2026-11-01", until="2026-11-30")
 
     assert not refused, text

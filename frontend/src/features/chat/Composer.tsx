@@ -2,7 +2,7 @@
 // above the question (every document, or the documents chosen, each taken off with its ×), and
 // files dropped on it becoming the scope.
 import { ArrowRight, Files, Paperclip, X } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../../components/ui';
 import { cn, shownName } from '../../lib/format';
 import { useT } from '../../lib/i18n';
@@ -23,9 +23,11 @@ export function withoutDocument(scope: string[] | null, id: string) {
   return rest.length ? rest : null;
 }
 
-export function Composer({ scope, note, busy = false, compact = false, autoFocus = false, onAsk, onRemove, onDrop, onPick }: {
+export function Composer({ scope, documents, note, busy = false, compact = false, autoFocus = false, onAsk, onRemove, onDrop, onPick }: {
   /** The documents asked about; null for every one. */
   scope: ScopeChip[] | null;
+  /** How many documents a question finds, as first chosen (the home box's count). */
+  documents?: number;
   /** Said under the chips: a build the question waits for, files held elsewhere. */
   note?: ReactNode;
   busy?: boolean;
@@ -41,7 +43,9 @@ export function Composer({ scope, note, busy = false, compact = false, autoFocus
 }) {
   const t = useT();
   const [text, setText] = useState('');
-  const [k, setK] = useState(DEFAULT_K);
+  const [k, setK] = useState(documents ?? DEFAULT_K);
+  // The conversation read after the box was drawn: its count, once known, is where it starts.
+  useEffect(() => { if (documents) setK(documents); }, [documents]);
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const send = () => {

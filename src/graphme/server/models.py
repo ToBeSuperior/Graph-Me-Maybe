@@ -46,6 +46,8 @@ class LibraryItem(_Model):
     """A message's conversation: the id of its first message. None outside one."""
     attached_to: str | None = None
     """The mail that carried it, when it came as an attachment."""
+    workspace: str | None = None
+    """The workspace it is in: named on every workspace's library (`every`)."""
 
 
 class Library(_Model):
@@ -169,6 +171,8 @@ class MapDocument(_Model):
     mentions: int = 0
     modified_at: float | None = None
     content_hash: str | None = None
+    workspace: str | None = None
+    """The workspace it is in: named on every workspace's map (`every`)."""
 
 
 class MapLink(_Model):
@@ -292,10 +296,11 @@ class Question(_Model):
     names."""
     until: date | None = None
     """Only documents dated this day or earlier."""
-    read_period: bool = False
+    read_period: bool | None = None
     """Whether a period the question names ("지난달", "최근 3개월") keeps the search to the
-    documents dated then. By default every date is searched, the question's words still
-    weighing its period: "3분기" names what a document is about more often than its date."""
+    documents dated then: always (true), never (false), or by default only when it dates the
+    files themselves ("지난주에 받은 메일") -- "3분기 영업이익" names what a document is about,
+    and every date is searched, the question's words still weighing its period."""
 
     @model_validator(mode="before")
     @classmethod
@@ -444,6 +449,8 @@ class ThreadTurn(_Model):
     answer: Answer | None = None
     stamp: str | None = None
     """The fingerprint of the graph the turn was asked of, as the client gave it."""
+    documents: int | None = None
+    """How many documents it was asked to find: the next question starts at it."""
     asked_at: float
     error: str | None = None
     """Why the turn has no answer, when it failed."""
@@ -493,7 +500,7 @@ class TurnRequest(_Model):
     since: date | None = None
     """The period this turn is kept to, as `Question.since`."""
     until: date | None = None
-    read_period: bool = False
+    read_period: bool | None = None
     """As `Question.read_period`."""
 
 

@@ -80,6 +80,19 @@ test('a passage count chosen in the box is what the next turn asks with', async 
   await expect.poll(() => fake.topK).toEqual([5, 10]);
 });
 
+test('the passage count chosen on the home box carries into the follow-up box', async ({ page }) => {
+  const fake = await fakeApi(page);
+  await page.goto(`/?q=${encodeURIComponent('시험 압력은?')}&k=15`);
+  await expect(page.getByRole('tree')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '문서', exact: true })).toHaveValue('15');
+  await page.getByRole('textbox', { name: '문서에 대해 질문하세요' }).fill('유지 시간은?');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => fake.topK).toEqual([15, 15]);
+  // opened again, the conversation asks with the count it was last asked with
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: '문서', exact: true })).toHaveValue('15');
+});
+
 test('no period is chosen beside the box: a period the question names steers the search', async ({ page }) => {
   const fake = await fakeApi(page);
   await page.goto('/');
@@ -1096,6 +1109,23 @@ test('a mail workspace shows no folder, drive or upload entries', async ({ page 
   await expect(page.getByRole('button', { name: 'Add folder' })).toHaveCount(0);
 });
 
+test('a document deleted from its page is not asked for again', async ({ page }) => {
+  await english(page);
+  const fake = await fakeApi(page);
+  await page.goto('/manage/docs/spec');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  const after: string[] = [];
+  page.on('request', (r) => {
+    if (fake.deletedDocs.length && new URL(r.url()).pathname.startsWith('/v1/documents/spec')) after.push(r.url());
+  });
+  await page.getByRole('button', { name: 'Delete document' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete document' }).click();
+  await expect(page).toHaveURL(/\/manage$/);
+  await page.waitForTimeout(500);
+  expect(fake.deletedDocs).toEqual(['spec']);
+  expect(after).toEqual([]);
+});
+
 test('a mail workspace deletes and empties nothing from the app: its mailbox says what it holds', async ({ page }) => {
   await english(page);
   await fakeApi(page, { mailWorkspace: true });
@@ -1405,4 +1435,16 @@ test('the home page says every workspace is searched while the universe is open'
   Object.assign(fake.workspaces, { default: 'universe', universe: true });
   await page.goto('/');
   await expect(page.getByText('모든 워크스페이스(2개)에서 찾습니다', { exact: false })).toBeVisible();
+});
+
+test('the universe manages every workspace: the library and the map hold each one\'s documents', async ({ page }) => {
+  const fake = await fakeApi(page);
+  Object.assign(fake.workspaces, { default: 'universe', universe: true });
+  await page.goto('/manage');
+  const audit = page.getByRole('listitem').filter({ hasText: '가상 감사 보고서' });
+  await expect(audit.getByTestId('row-workspace')).toHaveText('Invented audits');
+  // Another workspace's document opens read from it, not from the one open.
+  await expect(audit.getByRole('link').first()).toHaveAttribute('href', '/manage/docs/audit?workspace=w2');
+  await page.goto('/manage/map');
+  await expect(page.getByText('문서 4개 · 연결 1개')).toBeVisible();
 });

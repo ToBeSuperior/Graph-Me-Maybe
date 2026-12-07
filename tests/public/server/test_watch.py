@@ -529,7 +529,7 @@ def test_build_now_says_why_it_cannot(
     spaces.activate(spaces.create("Invented other")["id"])
     closed = client.post("/v1/watch/folder/t1/build")
 
-    assert nothing.status_code == 409 and "nothing changed" in nothing.text
+    assert nothing.status_code == 204  # nothing to build is no failure: said as done
     assert wrong_kind.status_code == 404
     assert running.status_code == 409 and "already running" in running.text
     assert closed.status_code == 409 and "not open" in closed.text

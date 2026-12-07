@@ -176,10 +176,12 @@ become the scope; in the app's own window a file no graph
 holds is built into the workspace open first, and the question waits for it; one another workspace
 holds is offered to be asked there. A chip's × takes it off.
 
-**The period.** Every document is searched, and a period the question names ("3분기 영업이익",
-"지난달 회의") steers it -- a mail by when it was sent, a file by when it was last changed: the
-question is searched as written beside the queries made from it, and the answer keeps to the
-period asked. There is nothing to pick beside the box.
+**The period.** A period that dates the files themselves ("지난주에 받은 메일", "files changed
+in November") keeps the search to the documents of those days -- a mail by when it was sent, a
+file by when it was last changed -- and the turn says so. A period that is what the documents
+are about ("3분기 영업이익") is searched over every date: the question is searched as written
+beside the queries made from it, and the answer keeps to the period asked. There is nothing to
+pick beside the box.
 
 **The Universe workspace.** The default: a conversation begun in it asks every workspace at
 once, mail too, and is listed wherever you are. Documents are added and managed in the

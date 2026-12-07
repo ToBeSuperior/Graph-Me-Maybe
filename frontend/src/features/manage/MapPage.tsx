@@ -14,7 +14,7 @@ import { EDGE, INTERACTION, PHYSICS, neoEdge, neoNode, paint, tip, wheelAfterCli
 import { cn, formatOf, shownName, stem } from '../../lib/format';
 
 import { useT } from '../../lib/i18n';
-import { useCorpusMap, useDocumentGraph } from '../../lib/queries';
+import { useDocPath, useDocumentGraph, useShownMap } from '../../lib/queries';
 import { token, useThemeTick } from '../../lib/theme';
 import { FolderDrop } from '../upload/FolderDrop';
 import { PageHeader } from './ManageLayout';
@@ -41,7 +41,8 @@ export function MapPage() {
   const t = useT();
   const navigate = useNavigate();
   const tick = useThemeTick();
-  const { data: map, isPending, isError, error } = useCorpusMap();
+  const { data: map, isPending, isError, error } = useShownMap();
+  const docPath = useDocPath();
   const box = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [view, setView] = useState<View>(savedView);
@@ -84,11 +85,11 @@ export function MapPage() {
     });
     network.once('stabilized', () => network.fit({ animation: { duration: 400, easingFunction: 'easeInOutQuad' } }));
     network.on('click', (p) => setPicked(p.nodes[0] ?? null));
-    network.on('doubleClick', (p) => { if (p.nodes[0]) navigate(`/manage/docs/${encodeURIComponent(p.nodes[0])}`); });
+    network.on('doubleClick', (p) => { const d = map.documents.find((x) => x.id === p.nodes[0]); if (d) navigate(docPath(d.id, d.workspace)); });
     net.current = network;
     const unbind = wheelAfterClick(box.current);
     return () => { unbind(); network.destroy(); net.current = null; shownNodes.current = null; };
-  }, [map, fills, tick, t, navigate, view]);
+  }, [map, fills, tick, t, navigate, view, docPath]);
 
   // The picked document filled, every document reached from it through ties either way ringed.
   useEffect(() => {
@@ -142,7 +143,7 @@ export function MapPage() {
                     </div>
                   </div>
                 </div>
-                {pickedDoc && <DocumentBeside key={pickedDoc.id} id={pickedDoc.id} name={shownName(pickedDoc.label)} title={pickedDoc.title ?? null}
+                {pickedDoc && <DocumentBeside key={pickedDoc.id} id={pickedDoc.id} workspace={pickedDoc.workspace ?? null} name={shownName(pickedDoc.label)} title={pickedDoc.title ?? null}
                   fill={fills.get(pickedDoc.id) ?? OTHER_FILL} onClose={() => setPicked(null)} />}
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
@@ -161,10 +162,11 @@ export function MapPage() {
 }
 
 /** The picked document's own outline graph, opening beside the map as if drawn near. */
-function DocumentBeside({ id, name, title, fill, onClose }: { id: string; name: string; title: string | null; fill: string; onClose: () => void }) {
+function DocumentBeside({ id, workspace, name, title, fill, onClose }: { id: string; workspace: string | null; name: string; title: string | null; fill: string; onClose: () => void }) {
   const t = useT();
   const navigate = useNavigate();
-  const graph = useDocumentGraph(id);
+  const docPath = useDocPath();
+  const graph = useDocumentGraph(id, workspace);
   return (
     <aside className="planet-in flex w-[46%] min-w-[320px] flex-col gap-3 rounded-xl border border-line bg-panel p-4 shadow-pop">
       <div className="flex items-start gap-3">
@@ -173,7 +175,7 @@ function DocumentBeside({ id, name, title, fill, onClose }: { id: string; name: 
           <div className="truncate text-sm font-semibold">{name}</div>
           {title && <div className="truncate text-xs text-muted">{title}</div>}
         </div>
-        <Button size="sm" variant="primary" onClick={() => navigate(`/manage/docs/${encodeURIComponent(id)}`)}>{t('openOutline')}</Button>
+        <Button size="sm" variant="primary" onClick={() => navigate(docPath(id, workspace))}>{t('openOutline')}</Button>
         <Button size="icon-sm" variant="ghost" aria-label={t('close')} onClick={onClose}><X className="size-4" /></Button>
       </div>
       <div className="min-h-0 flex-1">

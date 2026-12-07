@@ -26,7 +26,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any, TypeVar, cast
 
 import httpx
@@ -192,12 +192,71 @@ def linked_within(linked: Sequence[dict[str, Any]], only: frozenset[str] | None
         if d["document_id"] in only and (d["hop"] < 3 or d["via"] in only)]
 
 
-def across(found: Sequence[tuple[str, Sequence[T]]], *, rrf_k: int) -> list[tuple[str, T]]:
-    """Several workspaces' ranked lists as one, each named by its workspace: fused by
-    reciprocal rank, each workspace weighted the same -- a score comes from its workspace's own
-    indexes and cannot be compared with another's. A tie goes to the workspace given first."""
+class Unwanted(Exception):  # noqa: N818 -- what it says, not an error kind
+    """The answer was no longer wanted before the model was asked for it (`WANTED`)."""
+
+
+WANTED: ContextVar[Callable[[], bool]] = ContextVar("WANTED", default=lambda: True)
+"""Whether the answer being written is still wanted: a turn's reader may stop it while its
+passages are found. Set by the server for each streamed turn; always wanted elsewhere."""
+
+
+def nearness_queries(queries: Sequence[str], searched: str,
+                     period: Period | None) -> tuple[str, ...]:
+    """What a found passage's nearness (`_linked`) is measured against: the question and every
+    query searched, each once -- but the question as written not when it names a period, whose
+    words say when, not what ("지난주에 수정된"): the queries the split wrote without them say
+    what is asked."""
+    if period is not None:
+        kept = tuple(dict.fromkeys(q for q in queries if q != searched))
+        if kept:
+            return kept
+    return tuple(dict.fromkeys((searched, *queries)))
+
+
+def _nearest(vector: str) -> str:
+    """Cypher for how near `vector` is to the nearest of `$query_vectors` (cosine as Neo4j
+    gives it, (1 + cos) / 2); 0 for a vector not there."""
+    near = f"vector.similarity.cosine({vector}, q)"
+    return (f"reduce(best = 0.0, q IN $query_vectors | "
+            f"CASE WHEN {near} > best THEN {near} ELSE best END)")
+
+
+def across(found: Sequence[tuple[str, Sequence[T]]], *, rrf_k: int,
+           near: Callable[[T], float | None] | None = None) -> list[tuple[str, T]]:
+    """Several workspaces' ranked lists as one, each named by its workspace. Each keeps its own
+    order; across them, the head nearest the question goes next (`near`: a passage's cosine to
+    the question, the one measure every workspace embedded by the same model shares -- a fused
+    score comes from a workspace's own indexes and cannot be compared). A passage without one
+    (a linked document ranked among the found) goes as near as the one before it. Without a
+    closeness for every workspace -- one searched by its words alone -- the lists are fused by
+    reciprocal rank, each workspace weighted the same. A tie goes to the workspace given first."""
+    lists = [(workspace, list(ranked)) for workspace, ranked in found if ranked]
+    if near is not None:
+        keyed: list[tuple[str, list[tuple[float, T]]]] = []
+        for workspace, ranked in lists:
+            row: list[tuple[float, T]] = []
+            for one in ranked:
+                closeness = near(one)
+                if closeness is None and not row:
+                    break  # its first passage has none: the workspaces cannot be compared
+                row.append((row[-1][0] if closeness is None else closeness, one))
+            if len(row) < len(ranked):
+                break
+            keyed.append((workspace, row))
+        else:
+            merged: list[tuple[str, T]] = []
+            at = [0] * len(keyed)
+            while True:
+                heads = [(row[at[i]][0], -i) for i, (_, row) in enumerate(keyed)
+                         if at[i] < len(row)]
+                if not heads:
+                    return merged
+                i = -max(heads)[1]
+                merged.append((keyed[i][0], keyed[i][1][at[i]][1]))
+                at[i] += 1
     scored = [(1 / (rrf_k + rank + 1), workspace, one)
-              for workspace, ranked in found for rank, one in enumerate(ranked)]
+              for workspace, ranked in lists for rank, one in enumerate(ranked)]
     # sorted is stable: equal scores keep the order the workspaces were given in
     return [(workspace, one) for _, workspace, one in sorted(scored, key=lambda s: -s[0])]
 
@@ -207,7 +266,7 @@ def find_across(found: Sequence[tuple[str, Sequence[GraphSource]]], documents: i
     """What each workspace's `find` found, fused (`across`) and walked to `documents`
     documents as one search is (`collected`). Ids come from a file's content, so a document is
     told apart by its workspace too."""
-    fused = across(found, rrf_k=rrf_k)
+    fused = across(found, rrf_k=rrf_k, near=lambda s: s.closeness)
     # The walk counts found documents alone; a linked one ranked among them (`promoted`) goes
     # with the document it was reached from, so the walk shows what each workspace's did.
     ranked = [{"id": (ws, s.id), "document_id": (ws, s.document_id), "source": s}
@@ -233,7 +292,8 @@ def ask_across(read: Sequence[tuple[str, GraphRag, Sequence[RetrieverResultItem]
     read from its own scope, the answer written as one workspace's is (`written`)."""
     ranked = [{"id": (ws, m["id"]), "document_id": (ws, m["document_id"]), "ws": ws,
                "item": RetrieverResultItem(content=item.content, metadata={**m, "workspace": ws})}
-              for ws, item in across([(ws, items) for ws, _, items in read], rrf_k=rrf_k)
+              for ws, item in across([(ws, items) for ws, _, items in read], rrf_k=rrf_k,
+                                     near=lambda i: (i.metadata or {}).get("closeness"))
               for m in [dict(item.metadata or {})]]
     walked = filled(ranked, collected(ranked, documents))
     kept = walked[: len(within_budget([p["item"] for p in walked]))]
@@ -555,7 +615,10 @@ class GraphRag:
                 shown: Callable[[GraphAnswer], None] | None = None) -> GraphAnswer:
         """The answer (`answered`) with its sources, and its claims checked when that is on
         and there is a passage to check them against. `shown` is handed the answer before the
-        check, so a caller can say it while the check runs; what it raises stops the check."""
+        check, so a caller can say it while the check runs; what it raises stops the check.
+        Unwanted, the model not asked, once the answer is no longer wanted (`WANTED`)."""
+        if not WANTED.get()():
+            raise Unwanted
         text = self.answered(question, items, pictures, history)
         sources = promoted([_source(item) for item in items], self._link_discount,
                            _named_in(items), _closeness_in(items))
@@ -590,7 +653,8 @@ class GraphRag:
         context = "\n".join(
             in_place(str(item.content), held, drawn)
             for item, held in zip(items, [*pictures, *[[]] * len(items)], strict=False))
-        prompt = _prompt(question, context, history)
+        # Told the day, as the split is: "이번 주" counted from it, not guessed.
+        prompt = asked_on(today(), _prompt(question, context, history))
         content: list[dict[str, Any]] = []
         for at, text in enumerate(prompt.split(PICTURE_MARK)):
             if at:
@@ -649,7 +713,8 @@ class GraphRag:
         nor are they brought as linked.
         Copies and versions of one document (`family`, `_families`) fold to the best-ranked of
         them (`fold_versions`) once `only` and `exclude` are applied."""
-        queries, said, searched, _ = self._asked(question, history)
+        queries, said, searched, period = self._asked(question, history)
+        near = nearness_queries(queries, searched, period)
         only, exclude = self._resolved_scope(only, exclude, family or {})
 
         def search() -> list[neo4j.Record]:
@@ -674,11 +739,11 @@ class GraphRag:
         order = named_first(ranked, named)
         taken = collected(order, documents)
         if not read_on:  # the page shows the walk
-            return _marked(self._linked(taken, searched, only, exclude), every)
+            return _marked(self._linked(taken, near, only, exclude), every)
         # an answer reads only in the documents the question names (`named_only`), else on
         # into the documents found (`filled`)
         return _marked(self._linked(named_only(ranked, named) if named else filled(order, taken),
-                                    searched, only, exclude), every)
+                                    near, only, exclude), every)
 
     def _resolved_scope(self, only: frozenset[str] | None, exclude: frozenset[str],
                         family: Mapping[str, Sequence[Member]]
@@ -713,7 +778,7 @@ class GraphRag:
         # the graph's fingerprint if a space of thousands makes this slow.
         return documents_named(phrases, self._shared(("identities",), self._space.identities))
 
-    def _linked(self, found: list[neo4j.Record], question: str,
+    def _linked(self, found: list[neo4j.Record], questions: Sequence[str],
                 only: frozenset[str] | None = None,
                 exclude: frozenset[str] = frozenset()) -> list[neo4j.Record]:
         """`found` with the documents linked to each document in it, hop by hop, given to the
@@ -732,7 +797,9 @@ class GraphRag:
         records, _, _ = self._query(
             self._links_query(), ids=list(first),
             passages=[record["id"] for record in found],
-            query_vector=retriever.embedder.embed_query(question),
+            # Each passage's nearness is to the nearest of the queries searched: a question
+            # over documents in another language is searched in theirs too (`translated`).
+            query_vectors=[retriever.embedder.embed_query(q) for q in dict.fromkeys(questions)],
             database_=retriever.neo4j_database,
             routing_=neo4j.RoutingControl.READ,
         )
@@ -942,20 +1009,19 @@ class GraphRag:
 
     def _links_query(self) -> str:
         """The documents linked to each of `$ids`, hop by hop, each with its passages nearest
-        the question (`$query_vector`), and how near the question each found passage of
-        `$passages` is, on the same measure (`promoted`)."""
+        the question -- the nearest of the queries searched (`$query_vectors`) -- and how near
+        the question each found passage of `$passages` is, on the same measure (`promoted`)."""
         vector = f"c.`{self._vector}`"
         linked = _links_of(self._scope)
         # The linked documents nearest the question as a whole, before any passage is read.
         nearest = f"""MATCH (linked:Document {{id: other}})
-          WITH other, ways, coalesce(vector.similarity.cosine(
-            linked.`{self._centroid}`, $query_vector), 0.0) AS whole
+          WITH other, ways, {_nearest(f"linked.`{self._centroid}`")} AS whole
           ORDER BY whole DESC LIMIT {LINK_CANDIDATES}"""
         return f"""
         CALL () {{
           UNWIND $passages AS passage
           MATCH (c:{CHUNK_LABEL} {{id: passage}}) WHERE {vector} IS NOT NULL
-          RETURN collect({{id: c.id, closeness: vector.similarity.cosine({vector}, $query_vector)}})
+          RETURN collect({{id: c.id, closeness: {_nearest(vector)}}})
             AS near
         }}
         UNWIND $ids AS found
@@ -987,7 +1053,7 @@ class GraphRag:
           MATCH (reached:Document {{id: link.id}})
           CALL (reached, link) {{
             MATCH (c:{CHUNK_LABEL} {{document_id: reached.id}}) WHERE {vector} IS NOT NULL
-            WITH c, vector.similarity.cosine({vector}, $query_vector) AS closeness
+            WITH c, {_nearest(vector)} AS closeness
             ORDER BY closeness DESC
             RETURN collect({{id: c.id, score: closeness, members: c.members, text: c.text,
                             quote_of: c.quote_of}})[..2]
@@ -1027,9 +1093,9 @@ def _links_of(scope: WorkspaceScope) -> str:
             RETURN n.id AS other, 'cited_by' AS direction
           }}"""
 
-Period = tuple[date | None, date | None, str]
-"""The days a question keeps to: the first, the last (None when an end is open), and the words
-of the question saying so."""
+Period = tuple[date | None, date | None, str, bool]
+"""The days a question keeps to: the first, the last (None when an end is open), the words of
+the question saying so, and whether they date the files themselves (`_Period.files`)."""
 _Asked = tuple[tuple[str, ...], tuple[str, ...], str, Period | None]
 """A question's split: its search queries, the phrases naming a document, the question as it
 is searched for, and the period it keeps to."""
@@ -1052,7 +1118,7 @@ def _period(written: _Split) -> Period | None:
         return None
     if since is None and until is None:
         return None
-    return since, until, period.said.strip()
+    return since, until, period.said.strip(), period.files
 SPLITS: Remembered[_Asked | None] = Remembered(256)
 """Each question's split (`GraphRag._asked`), by the endpoint and model asked and what they
 were sent -- the question beside its workspace's language samples, after the turns before
@@ -1240,9 +1306,10 @@ def _document_line(record: Mapping[str, Any]) -> str:
 
 
 def _day(modified: object) -> str:
-    """When a file was changed, as a date: the graph keeps it as seconds since 1970 (UTC)."""
+    """When a file was changed, as a date on this computer's clock -- the one the days a question
+    names are read in (`period`): the graph keeps it as seconds since 1970."""
     if isinstance(modified, int | float):
-        return datetime.fromtimestamp(modified, UTC).date().isoformat()
+        return datetime.fromtimestamp(modified).date().isoformat()
     return str(modified)[:10]
 
 
@@ -1257,7 +1324,6 @@ _HOW = {"cites": "cites", "cited_by": "is cited by", "similar": "is similar to"}
 def _source(item: RetrieverResultItem) -> GraphSource:
     found = dict(item.metadata or {})
     found.pop("named", None)  # read by `promoted` through `_named_in`
-    found.pop("closeness", None)  # and through `_closeness_in`
     found.pop("pictures", None)  # sent with the answer (`answered`), not a source's
     linked = [
         LinkedDocument(

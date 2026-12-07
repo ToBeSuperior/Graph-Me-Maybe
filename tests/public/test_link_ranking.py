@@ -140,3 +140,86 @@ def test_an_answer_ranks_by_what_its_items_carry() -> None:
 
     assert sources(set()) == ["wo", "memo"]  # 0.65 * 0.85 is not nearer than 0.6
     assert sources({"procedure"}) == ["wo", "procedure", "memo"]  # named: no discount
+
+
+def _close(doc: str, near: float | None) -> GraphSource:
+    return GraphSource(id=f"{doc}:0", score=0.99, document_id=doc, file=f"{doc}.pdf",
+                       members=[], context=doc, closeness=near)
+
+
+def test_universe_puts_the_workspace_nearer_the_question_first() -> None:
+    """Every workspace's search has a first: the plant's valve manual, given first, is not
+    put level with the receipt that answers a question about a short delivery. Each workspace
+    keeps its own order; across them a passage's closeness to the question decides."""
+    from graphme.adapters.storage.graph_rag import find_across
+
+    plant = [_close("valve-manual", 0.56)]
+    sales = [_close("order-mail", 0.71), _close("receipt", 0.83)]  # its own order is kept
+
+    fused = find_across([("plant", plant), ("sales", sales)], 3, rrf_k=60)
+
+    assert [s.document_id for s in fused] == ["order-mail", "receipt", "valve-manual"]
+
+
+def test_a_workspace_searched_by_words_alone_is_fused_by_rank() -> None:
+    """Closeness is only comparable when every workspace has it: one searched by its words
+    (another search model) leaves the fusion by rank."""
+    from graphme.adapters.storage.graph_rag import find_across
+
+    plant = [_close("valve-manual", 0.56)]
+    words = [_close("receipt", None)]
+
+    fused = find_across([("plant", plant), ("archive", words)], 2, rrf_k=60)
+
+    assert [s.document_id for s in fused] == ["valve-manual", "receipt"]
+
+
+def test_closeness_is_the_nearest_of_every_query_searched() -> None:
+    """A Korean question over English documents is searched in both (the split's translated
+    queries): how near a passage is, the measure workspaces are fused by, is its nearest to any
+    of them -- to the Korean question alone, an English answer looked farther than an
+    unrelated Korean page."""
+    from types import SimpleNamespace
+
+    import neo4j
+
+    from graphme.adapters.storage.graph_rag import GraphRag
+
+    sent: list[dict[str, object]] = []
+
+    class Driver:
+        def execute_query(self, query: str, **params: object) -> tuple:
+            sent.append({"query": query, **params})
+            return [], None, None
+
+    vectors = {"출하 검사 결과": [1.0, 0.0], "shipping inspection results": [0.0, 1.0]}
+    rag = GraphRag(SimpleNamespace(driver=Driver()), embedder=None,  # type: ignore[arg-type]
+                   endpoint=None, client=None, model="m", dimensions=2,  # type: ignore[arg-type]
+                   relevance_floor=0.0, dense_weight=0.6, rrf_k=60)
+    rag._rag = SimpleNamespace(  # type: ignore[assignment]
+        text_only=False, neo4j_database=None,
+        embedder=SimpleNamespace(embed_query=lambda q: vectors[q]))
+    found = [neo4j.Record({"id": "r:0", "document_id": "r"})]  # type: ignore[no-untyped-call]
+
+    rag._linked(found, ["출하 검사 결과", "shipping inspection results", "출하 검사 결과"])
+
+    assert sent[0].get("query_vectors") == [[1.0, 0.0], [0.0, 1.0]]
+    assert "$query_vector " not in str(sent[0]["query"]) + " "
+
+
+def test_a_period_s_words_say_when_not_what_so_nearness_leaves_them_out() -> None:
+    """"지난주에 수정된 문서 중 출하 검사 결과": searched as written beside its parts, but its
+    nearness -- what workspaces are fused by -- is to what it asks about: "last week" and
+    "modified" brought weekly reports up past the inspection report."""
+    from datetime import date
+
+    from graphme.adapters.storage.graph_rag import nearness_queries
+
+    asked = "지난주에 수정된 문서 중 출하 검사 결과는?"
+    queries = ("출하 검사 결과", asked, "shipping inspection results")
+    period = (date(2026, 11, 30), date(2026, 12, 6), "지난주에", True)
+
+    assert nearness_queries(queries, asked, period) == ("출하 검사 결과",
+                                                        "shipping inspection results")
+    assert nearness_queries(("hold time",), "What is the hold time?", None) == (
+        "What is the hold time?", "hold time")

@@ -12,7 +12,7 @@ import { Versions } from '../../components/Versions';
 import { Badge, Button, Empty, Input, Skeleton } from '../../components/ui';
 import { changedAt, shownName, stem } from '../../lib/format';
 import { useLang, useT, type WordKey } from '../../lib/i18n';
-import { keys, useLibrary, useWatch } from '../../lib/queries';
+import { keys, useDocPath, useShownLibrary, useWatch, useWorkspaces } from '../../lib/queries';
 import { watching } from '../../lib/watch';
 import { FolderDrop } from '../upload/FolderDrop';
 import { UngroupVersion } from './UngroupVersion';
@@ -33,8 +33,8 @@ function stateOf(item: LibraryItem): { word: WordKey; tone: 'accent' | 'ok' | 'd
 }
 
 /** Where a row opens: a graph document by its id, a file only the server holds by the file's. */
-const docLink = (item: LibraryItem) =>
-  item.in_space ? `/manage/docs/${encodeURIComponent(item.document_id!)}` : `/manage/docs/${item.file_id}?demo=1`;
+const docLink = (item: LibraryItem, docPath: (id: string, workspace?: string | null) => string) =>
+  item.in_space ? docPath(item.document_id!, item.workspace) : `/manage/docs/${item.file_id}?demo=1`;
 
 /** A document read but not in the graph -- failed, or passed over by a cancel: read again, or
  * taken off the list. */
@@ -65,7 +65,9 @@ function OutsideActions({ item }: { item: LibraryItem }) {
 export function LibraryPage() {
   const t = useT();
   const { lang } = useLang();
-  const { data, isPending, isError, error } = useLibrary();
+  const { data, isPending, isError, error } = useShownLibrary();
+  const docPath = useDocPath();
+  const names = new Map((useWorkspaces().data?.items ?? []).map((w) => [w.id, w.name]));
   const watched = watching(useWatch().data ?? []);
   const [filter, setFilter] = useState('');
   // Typing stays quick over thousands of rows: the list follows the filter when it can.
@@ -118,13 +120,14 @@ export function LibraryPage() {
                   {mailTree(g.rows).map(({ item, depth }) => {
                     const state = stateOf(item);
                     return (
-                      <li key={item.document_id ?? item.file_id} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 41px' }} className="group grid grid-cols-[minmax(0,1fr)_100px_120px_40px] items-center gap-2 px-3 py-2 hover:bg-hover max-sm:grid-cols-[minmax(0,1fr)_auto]">
-                        <Link to={docLink(item)} className="flex min-w-0 items-center gap-2" style={depth ? { paddingLeft: `${(depth - 1) * 1.25}rem` } : undefined}>
+                      <li key={`${item.workspace ?? ''}:${item.document_id ?? item.file_id}`} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 41px' }} className="group grid grid-cols-[minmax(0,1fr)_100px_120px_40px] items-center gap-2 px-3 py-2 hover:bg-hover max-sm:grid-cols-[minmax(0,1fr)_auto]">
+                        <Link to={docLink(item, docPath)} className="flex min-w-0 items-center gap-2" style={depth ? { paddingLeft: `${(depth - 1) * 1.25}rem` } : undefined}>
                           {/* a reply under its conversation's first message, an attachment under its mail */}
                           {depth > 0 && <CornerDownRight className="size-3.5 shrink-0 text-faint" aria-hidden />}
                           <FileIcon file={item.name} />
                           <span className="truncate text-sm font-medium" title={shownName(item.name)}>{stem(item.name)}</span>
                           <span className="shrink-0 font-mono text-2xs text-faint uppercase">{item.format}</span>
+                          {item.workspace && <span className="shrink-0 truncate rounded bg-subtle px-1.5 text-2xs text-muted" data-testid="row-workspace">{names.get(item.workspace) ?? item.workspace}</span>}
                         </Link>
                         <span title={item.in_space ? undefined : t('outsideTip')}><Badge tone={state.tone}>{t(state.word)}</Badge></span>
                         <span className="text-xs text-muted max-sm:hidden" title={changedAt(item.modified, lang, true)}>{changedAt(item.modified, lang)}</span>
@@ -137,7 +140,7 @@ export function LibraryPage() {
                           {/* A row opens its document, whose page is where it is deleted: a bin
                               here sat where every other row offers its details. */}
                           {item.in_space || READING.includes(item.state) || item.state === 'queued'
-                            ? <Link to={docLink(item)} className="text-faint hover:text-fg" aria-label={t('openInManage')} title={t('openInManage')}><ChevronRight className="size-4" /></Link>
+                            ? <Link to={docLink(item, docPath)} className="text-faint hover:text-fg" aria-label={t('openInManage')} title={t('openInManage')}><ChevronRight className="size-4" /></Link>
                             : <OutsideActions item={item} />}
                         </span>
                         {/* a family is one row: its other files fold under it, on a line of their own */}

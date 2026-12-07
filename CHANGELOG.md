@@ -5,6 +5,40 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.17] - 2026-12-07
+
+### Added
+
+- While the Universe workspace is open, the library and the map hold every workspace's
+  documents, each naming its workspace; a document of another workspace opens to be read.
+- MCP: a document found in another workspace is read without naming its workspace, from the
+  workspaces MCP may read; held by more than one, the tool asks which.
+
+### Changed
+
+- A period that dates the files themselves ("mail I got last week", "files changed in
+  November") keeps the search to the documents of those days; a period that is what the
+  documents are about ("third-quarter revenue") is still searched over every date.
+- MCP: `search` takes its question as `query`.
+- **Stop** stops the turn: an answer not yet shown is not kept, and one not yet asked for is
+  not asked. The stopped turn can be written again with **Write answer**.
+- A conversation is listed once a question is asked in it.
+- The follow-up box starts at the number of documents the conversation was asked with, also
+  when the conversation is opened again.
+- **Build now** with nothing changed says the target is up to date instead of failing.
+
+### Fixed
+
+- A Universe question no longer puts the first result of an unrelated workspace at the top:
+  every workspace's results are fused by how near they are to the question, in each document
+  language it was searched in.
+- The day a file was changed is read on this computer's clock, the clock a question's period is
+  read on, and the answer counts a period like "this week" from the day it is asked.
+- A new, empty workspace no longer shows a build.
+- A document deleted from its page is not asked for again.
+- MCP: `get_outline` lists each part's items in reading order.
+- The settings and reset pages name the app instead of "this demo".
+
 ## [0.2.16] - 2026-12-03
 
 ### Added

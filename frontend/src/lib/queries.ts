@@ -73,6 +73,25 @@ export const useSettings = () =>
 
 export const corpusMapOptions = { queryKey: keys.map, queryFn: () => call(api.GET('/v1/graph/map')), ...fresh };
 export const useCorpusMap = () => useQuery(corpusMapOptions);
+
+/** The library and the map the manage pages show: every workspace's while the universe is open,
+ * each document naming its workspace; the open one's otherwise. */
+// The open one's share the plain query's cache (`keys.map`, `keys.library`): one request, one state.
+export const useShownLibrary = () => {
+  const every = !!useWorkspaces().data?.universe;
+  return useQuery({ queryKey: (every ? [...keys.library, 'every'] : keys.library) as readonly string[], queryFn: () => call(api.GET('/v1/documents', { params: { query: { every } } })), ...fresh });
+};
+export const useShownMap = () => {
+  const every = !!useWorkspaces().data?.universe;
+  return useQuery({ queryKey: (every ? [...keys.map, 'every'] : keys.map) as readonly string[], queryFn: () => call(api.GET('/v1/graph/map', { params: { query: { every } } })), ...fresh });
+};
+
+/** Where a document of the graph opens: `?workspace=` when it is not in the open one. */
+export const useDocPath = () => {
+  const active = useWorkspaces().data?.active;
+  return (id: string, workspace?: string | null) =>
+    `/manage/docs/${encodeURIComponent(id)}${workspace && workspace !== active ? `?workspace=${encodeURIComponent(workspace)}` : ''}`;
+};
 /** Another workspace's graph map (read beside the one open); nothing asked for when none. */
 export const useWorkspaceMap = (workspace?: string | null) => useQuery({
   queryKey: [...keys.map, workspace ?? ''] as const,

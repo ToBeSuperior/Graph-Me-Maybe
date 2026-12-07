@@ -49,6 +49,8 @@ export function ChatPage({ id }: { id: string }) {
 
   // The first question an address brought, asked once the conversation and the graph are known.
   const asking = (location.state as Asking | null)?.ask;
+  // The count the first question was asked with: the follow-up box starts at it.
+  const [firstK] = useState(() => (location.state as Asking | null)?.k);
   const started = useRef(false);
   useEffect(() => {
     if (!asking || started.current || !kept || map.isPending) return;
@@ -142,6 +144,7 @@ export function ChatPage({ id }: { id: string }) {
         <div className="mx-auto w-full max-w-3xl px-4 pb-4 sm:px-6">
           <Composer
             scope={chat.scope}
+            documents={firstK ?? kept?.turns?.at(-1)?.documents ?? undefined}
             note={note || undefined}
             busy={running}
             autoFocus={!narrow}

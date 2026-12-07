@@ -57,9 +57,10 @@ class ThreadStore:
         self.folder = folder
 
     def list(self) -> list[ThreadSummary]:
-        """Every thread readable here, latest changed first; a file that is not one (corrupt,
-        or of a shape this version does not read) is logged and left out. Its turns are
-        counted, not read: `get` reads them."""
+        """Every thread readable here with a question asked, latest changed first -- one begun
+        and never asked is no conversation to list; a file that is not one (corrupt, or of a
+        shape this version does not read) is logged and left out. Its turns are counted, not
+        read: `get` reads them."""
         kept: list[ThreadSummary] = []
         for path in self.folder.glob("*.json"):
             try:
@@ -73,7 +74,8 @@ class ThreadStore:
             if thread.id != path.stem:  # a copy under another name is not that thread
                 _log.warning("thread %s names another thread (%s)", path.name, thread.id)
                 continue
-            kept.append(thread)
+            if thread.turns:
+                kept.append(thread)
         return sorted(kept, key=lambda t: -t.updated_at)
 
     def has(self, thread_id: str) -> bool:

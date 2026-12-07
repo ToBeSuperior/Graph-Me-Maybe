@@ -41,11 +41,11 @@ def _today(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_split_is_told_the_day_and_reads_the_period() -> None:
     sent: list[str] = []
     rag = _rag({"queries": ["payment receipt"], "period": {
-        "said": "지난달", "since": "2026-11-01", "until": "2026-11-30"}}, sent)
+        "said": "지난달", "since": "2026-11-01", "until": "2026-11-30", "files": False}}, sent)
 
     period = rag.question_period("지난달 결제 영수증")
 
-    assert period == (date(2026, 11, 1), date(2026, 11, 30), "지난달")
+    assert period == (date(2026, 11, 1), date(2026, 11, 30), "지난달", False)
     assert "2026-12-01" in sent[0] and "Tuesday" in sent[0]
     assert rag._asked("지난달 결제 영수증")[0][0] == "payment receipt"
     assert len(sent) == 1  # the search after it reads the same split
@@ -53,13 +53,15 @@ def test_the_split_is_told_the_day_and_reads_the_period() -> None:
 
 def test_an_open_end_is_kept_open() -> None:
     rag = _rag({"queries": ["contracts"], "period": {
-        "said": "since March", "since": "2026-03-01", "until": ""}}, [])
+        "said": "since March", "since": "2026-03-01", "until": "", "files": False}}, [])
 
-    assert rag.question_period("contracts since March") == (date(2026, 3, 1), None, "since March")
+    assert rag.question_period("contracts since March") == (date(2026, 3, 1), None, "since March",
+                                                                    False)
 
 
-@pytest.mark.parametrize("period", [None, {"said": "lately", "since": "soon", "until": ""},
-                                    {"said": "", "since": "", "until": ""}])
+@pytest.mark.parametrize("period", [None, {"said": "lately", "since": "soon", "until": "",
+                                              "files": False},
+                                    {"said": "", "since": "", "until": "", "files": False}])
 def test_no_period_or_an_unreadable_one_keeps_the_question_open(period: Any) -> None:
     rag = _rag({"queries": ["quotes"], "period": period}, [])
 
@@ -74,6 +76,17 @@ def test_a_question_naming_a_period_is_also_searched_as_written() -> None:
     # The period's words are what the question asks about ("3분기 영업이익"): a search over
     # every date still weighs them, beside the query the split wrote without them.
     rag = _rag({"queries": ["operating income"], "period": {
-        "said": "3분기", "since": "2026-07-01", "until": "2026-09-30"}}, [])
+        "said": "3분기", "since": "2026-07-01", "until": "2026-09-30", "files": False}}, [])
 
     assert rag._asked("3분기 영업이익")[0] == ("operating income", "3분기 영업이익")
+
+
+def test_the_split_says_whether_the_period_dates_the_files_themselves() -> None:
+    """"지난주에 받은 메일" dates the mail itself -- when it came -- and keeps the search to it;
+    "3분기 영업이익" names what a report is about, which may be saved any day after."""
+    rag = _rag({"queries": ["mail"], "period": {
+        "said": "지난주에 받은", "since": "2026-11-23", "until": "2026-11-29", "files": True}}, [])
+
+    assert rag.question_period("지난주에 받은 메일") == (
+        date(2026, 11, 23), date(2026, 11, 29), "지난주에 받은", True)
+    assert "`files`" in SPLIT_SYSTEM

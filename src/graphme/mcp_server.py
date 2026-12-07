@@ -80,6 +80,18 @@ def _label(node: dict[str, Any]) -> str:
     return _cut(shown_name(" ".join(str(said).split())), LABEL_CHARS)
 
 
+def _place(node: dict[str, Any]) -> tuple[float, ...]:
+    """Where a node stands in its document, as the app reads it (`READING_ORDER`): its page or
+    slide, then the reading order its format recorded, else the top of its box."""
+    p = node["properties"]
+    box = p.get("bbox")
+    p = {**p, "box_top": box[1] if isinstance(box, list) and len(box) > 1 else None}
+    page, order = (next((p[k] for k in keys if p.get(k) is not None), 0) for keys in (
+        ("page", "slide"),
+        ("meta_reading_order", "meta_source_order", "meta_body_index", "box_top")))
+    return (float(page), *(float(x) for x in (order if isinstance(order, list) else [order])))
+
+
 def _page(node: dict[str, Any]) -> int | None:
     """The page a node is drawn on, numbered as the app numbers pages: from 1."""
     page = node["properties"].get("meta_page")
@@ -102,6 +114,8 @@ class _Outline:
                 self.items.setdefault(parent, []).append(child)
                 held.add(child)
         self.roots = [n for n in self.nodes if n not in held]
+        for items in self.items.values():  # the graph keeps relationships in no set order
+            items.sort(key=lambda child: _place(self.nodes[child]))
 
     def line(self, node_id: str, depth: int) -> str:
         node = self.nodes[node_id]
@@ -178,9 +192,29 @@ def build_server(client: httpx.Client) -> FastMCP:
             return {"workspaces": [allowed(each)[0] for each in workspaces]}
         return {"workspace": allowed(workspace)[0]}
 
-    def graph(document_id: str, workspace: str | None) -> _Outline:
+    def holding(document_id: str, workspace: str | None) -> str | None:
+        """The workspace a document is read from: the one given, else the open one when it
+        holds the document, else the one MCP may read that does -- a search across workspaces
+        hands back documents of several. Held by more than one, which is asked for."""
         wid, _ = allowed(workspace)
-        return _Outline(get(f"/v1/documents/{document_id}/graph", workspace=wid))
+        if workspace is not None or wid is None or held_in(wid, document_id):
+            return wid
+        listed = workspaces()
+        others = [i for i in listed["items"] if i.get("mcp") and i["id"] != wid
+                  and held_in(i["id"], document_id)]
+        if len(others) > 1:
+            names = ", ".join(f"{i['name']!r} ({i['id']})" for i in others)
+            raise ToolError(f"{document_id!r} is in {len(others)} workspaces: {names}; "
+                            "give `workspace`")
+        return others[0]["id"] if others else wid
+
+    def held_in(wid: str, document_id: str) -> bool:
+        listed = get("/v1/documents", workspace=wid)["items"]
+        return any(i.get("document_id") == document_id for i in listed)
+
+    def graph(document_id: str, workspace: str | None) -> _Outline:
+        return _Outline(get(f"/v1/documents/{document_id}/graph",
+                            workspace=holding(document_id, workspace)))
 
     pending: dict[str, tuple[str, float]] = {}
     """Changes asked for and not yet confirmed: code -> (what, until when)."""
@@ -218,7 +252,7 @@ def build_server(client: httpx.Client) -> FastMCP:
              "open": i["id"] == listed.get("active")} for i in listed.get("items", [])]}
 
     @server.tool()
-    def search(question: str, top_k: int = 5, workspace: str | None = None,
+    def search(query: str, top_k: int = 5, workspace: str | None = None,
                workspaces: list[str] | None = None, since: str | None = None,
                until: str | None = None) -> dict[str, Any]:
         """Search the user's own documents: the passages that answer a question, best first,
@@ -229,9 +263,10 @@ def build_server(client: httpx.Client) -> FastMCP:
         question, call it several times with different wordings and keywords, and raise top_k
         (up to 20), rather than trusting one query to reach every document. `since` and
         `until` (YYYY-MM-DD, inclusive) keep it to documents of those days -- a mail by when it
-        was sent, a file by when it was last changed; without them a period the question names
-        ("last month", "지난달") is read from it, and `period` says what was kept to."""
-        found = post("/v1/search", {"question": question, "documents": top_k,
+        was sent, a file by when it was last changed; without them a period the query names
+        keeps it to those days when it dates the files themselves ("mail received last week"),
+        not when it is what they are about ("Q3 revenue"), and `period` says what was kept to."""
+        found = post("/v1/search", {"question": query, "documents": top_k,
                                     **asked_of(workspace, workspaces), **_period(since, until)})
         return {"text_only": found.get("text_only", False),
                 **({"period": found["period"]} if found.get("period") else {}), "sources": [
@@ -311,7 +346,7 @@ def build_server(client: httpx.Client) -> FastMCP:
     @server.tool()
     def linked_documents(document_id: str, workspace: str | None = None) -> dict[str, Any]:
         """The documents this one cites, those citing it, and those most like it."""
-        wid, _ = allowed(workspace)
+        wid = holding(document_id, workspace)
         mapped = get("/v1/graph/map", workspace=wid)
         files = {d["id"]: shown_name(d["label"]) for d in mapped["documents"]}
         linked = [{"document_id": other, "file": files.get(other, ""), "direction": way}
@@ -420,7 +455,7 @@ def build_server(client: httpx.Client) -> FastMCP:
         """Open a document's original file on the user's computer, in the app that opens it
         (Word, Excel, PowerPoint, a PDF reader) -- when the user wants to see or edit the file
         itself. A file kept only in a cloud drive is fetched first."""
-        wid, _ = allowed(workspace)
+        wid = holding(document_id, workspace)
         opened: dict[str, Any] = _said(client.post(
             f"/v1/documents/{document_id}/open", params={"workspace": wid} if wid else None))
         return opened
