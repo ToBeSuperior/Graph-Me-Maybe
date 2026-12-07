@@ -11,6 +11,8 @@ import pytest
 from graphme.adapters.storage.graph_rag import _day
 
 
+@pytest.mark.skipif(not hasattr(time, "tzset"),
+                    reason="the clock's zone is set by TZ on POSIX only")
 def test_a_change_is_dated_by_the_local_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TZ", "Asia/Seoul")
     time.tzset()
